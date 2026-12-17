@@ -516,4 +516,79 @@ do
 end
 print("Interrupted attempt isolation and delayed prompt expiry passed")
 print("TOC loading, slash command, UI and encounter lifecycle passed")
+-- Personal combat can end long before a boss fight. Allow a late END a full grace period.
+do
+    local c=client()
+    c:pull(77)
+    c:tick(10)
+    c:send("PLAYER_DEAD")
+    c:leave()
+    c:tick(14)
+    c:slash()
+    assert(c.model.active and not c.ui.frame:IsShown() and #c.timers==0)
+    c:tick(70)
+    c.boss=false
+    c:slash()
+    c:tick(72)
+    SlashCmdList.RAIDREVIEWFOREVER("check")
+    assert(#c.timers==1 and c.model.active)
+    c:tick(73)
+    local a=c.model.history[1]
+    assert(c.ui.frame:IsShown() and c.ui.checking and not c.model.active)
+    assert(a.result=="gap" and not a.seconds and a.deaths[1].at==10 and not a.wiped)
+    c.ui.keep:click()
+    assert(not c.model.saved[1].seconds and c.ui.subtitle:GetText():find("时长未知"))
+    c:finish(77,1)
+    assert(#c.model.history==1 and a.result=="gap")
+    local late=client()
+    late:pull(77)
+    late:tick(10)
+    late:send("PLAYER_DEAD")
+    late:leave()
+    late:tick(11)
+    late.boss=false
+    late:slash()
+    late:tick(13.5)
+    assert(late.model.active)
+    late:finish(77,1)
+    late:tick(15)
+    assert(late.ui.frame:IsShown() and late.model.history[1].result=="kill")
+    -- A battle resurrection keeps the same object. A retry can reuse the same boss ID.
+    for _,retry in ipairs({false,true}) do
+        local r=client()
+        r:pull(88)
+        r:tick(10)
+        r:send("PLAYER_DEAD")
+        r.boss=false
+        r:leave()
+        r:slash()
+        r:tick(11)
+        if retry then
+            r:pull(88)
+        else
+            r.combat,r.boss=true,true
+            r:send("PLAYER_ALIVE")
+            r:send("PLAYER_REGEN_DISABLED")
+        end
+        r:tick(12)
+        r.boss=false
+        r:leave()
+        r:tick(13)
+        assert(r.model.active and not r.ui.frame:IsShown())
+        r:tick(14)
+        r:finish(88,0)
+        r:tick(16)
+        assert(r.model.history[1].result=="failed" and not r.ui.frame:IsShown())
+    end
+    local mid=client()
+    mid.boss=true
+    mid:send("PLAYER_ENTERING_WORLD")
+    mid:leave()
+    mid:tick(5)
+    mid.boss=false
+    mid:slash()
+    mid:tick(8)
+    assert(mid.ui.frame:IsShown() and mid.ui:current().result=="gap" and #mid.model.history==1)
+end
+print("Early death, delayed settlement and recovery after combat re-entry passed")
 return client
