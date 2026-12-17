@@ -1,0 +1,61 @@
+name: 报告问题
+description: 说明如何复现异常、显示错误或数据缺失
+title: "[问题] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **公开可见。请使用模拟数据，勿上传未经所有相关玩家同意的战斗日志、截图或存档。**
+        不要粘贴角色名、账号、聊天内容、完整日志或凭据。开发阶段的设计反馈可写“未实测”。
+  - type: dropdown
+    id: role
+    attributes:
+      label: 你当时的角色
+      options:
+        - 团长或指挥
+        - 团员
+        - 两种视角
+        - 其他或文档反馈
+    validations:
+      required: true
+  - type: input
+    id: build
+    attributes:
+      label: 国服「无限」客户端版本与构建号
+      placeholder: 请填游戏内所示版本，未运行游戏可填未实测
+    validations:
+      required: true
+  - type: input
+    id: revision
+    attributes:
+      label: 插件版本或提交号
+      placeholder: 如尚无可用版本，请填开发阶段
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 请说明团前、战斗中、灭团后或团后，以及你做过的操作。
+      placeholder: 先选中哪一把，再点了什么，问题是否可重复？
+    validations:
+      required: true
+  - type: textarea
+    id: observed
+    attributes:
+      label: 实际结果
+      description: 请用脱敏文字或模拟例子描述。
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望结果
+      description: 正常情况下希望看到什么？
+    validations:
+      required: true
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: 公开提交前确认
+      options:
+        - label: 我已移除个人信息和凭据，未上传未经同意的他人数据。
+          required: true
