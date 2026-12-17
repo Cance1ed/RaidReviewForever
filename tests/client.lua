@@ -63,6 +63,7 @@ local function client(db, limited)
     GameFontHighlight = {}
     RaidReviewForeverDB=db
     GetTime=function() return c.now end
+    GetBuildInfo=function() return "1.60.1","12345","synthetic",16001 end
     date=function() return "12/17 20:00" end
     InCombatLockdown=function() return c.combat end
     UnitIsGroupLeader=function(unit) assert(unit=="player"); return c.leader end
@@ -319,5 +320,36 @@ full.ui.keep:click()
 assert(full.model.saved[20]==oldest)
 full.ui.keep:click()
 assert(full.model.saved[20]~=oldest and #full.model.saved==20)
+local probe=client(nil,"UNIT_SPELLCAST_SUCCEEDED")
+SlashCmdList.RAIDREVIEWFOREVER("check")
+assert(probe.ui.frame:IsShown() and probe.ui.details:GetText():find("16001"))
+assert(probe.ui.details:GetText():find("开战 未观察") and probe.ui.details:GetText():find("施法 未注册"))
+probe.ui.check:click()
+assert(not probe.ui.details:GetText():find("16001"))
+probe:pull()
+SlashCmdList.RAIDREVIEWFOREVER("check")
+assert(not probe.ui.frame:IsShown())
+probe.boss=false
+probe:leave()
+probe:slash()
+assert(probe.model.active,"a slash command must not lose a delayed END")
+probe:finish(1,1)
+assert(probe.model.history[1].result=="kill")
+local hidden=client()
+hidden:send("ENCOUNTER_START",hidden.secret,hidden.secret,hidden.secret,20)
+hidden:finish(2,1)
+assert(hidden.model.history[1].result=="gap")
+hidden:pull()
+hidden:send("UNIT_SPELLCAST_SUCCEEDED","player",nil,hidden.secret)
+hidden:send("PLAYER_DEAD")
+hidden:finish(1,0)
+hidden:leave()
+GetBuildInfo=function() return hidden.secret,hidden.secret,"date",hidden.secret end
+SlashCmdList.RAIDREVIEWFOREVER("check")
+local info=hidden.ui.details:GetText()
+assert(info:find("未知") and info:find("施法 字段缺失") and info:find("倒下 已观察"))
+assert(info:find("开战 部分可读") and info:find("结束 已观察"))
+assert(not RaidReviewForeverDB.diagnostics and #RaidReviewForeverDB.saved==0)
+print("Offline status, missing fields and delayed encounter end passed")
 print("TOC loading, slash command, UI and encounter lifecycle passed")
 return client

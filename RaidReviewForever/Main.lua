@@ -33,6 +33,36 @@ local function encounter()
     return query(IsEncounterInProgress)
 end
 
+-- These flags describe events since login. No payloads, names or timestamps are kept.
+local checks = {
+    ENCOUNTER_START={}, ENCOUNTER_END={}, PLAYER_DEAD={}, UNIT_SPELLCAST_SUCCEEDED={},
+}
+local function observe(event, complete)
+    checks[event][complete and "seen" or "missing"] = true
+end
+
+local function status(event)
+    local f = checks[event]
+    if f.seen then return f.missing and "部分可读" or "已观察" end
+    if f.missing then return "字段缺失" end
+    return f.failed and "未注册" or "未观察"
+end
+
+function ns.diagnostics()
+    local ok, version, build, _, toc = pcall(GetBuildInfo)
+    local function field(x)
+        if ok and (public(x, "number") or public(x, "string")) then
+            local value = tostring(x)
+            if #value <= 16 and value:match("^[%d.]+$") then return value end
+        end
+        return "未知"
+    end
+    return "客户端 "..field(version).."  ·  构建 "..field(build).."  ·  接口 "..field(toc)..
+        "\n开战 "..status("ENCOUNTER_START").."       结束 "..status("ENCOUNTER_END")..
+        "\n倒下 "..status("PLAYER_DEAD").."       本人施法 "..status("UNIT_SPELLCAST_SUCCEEDED")..
+        "\n仅本次登录，未观察不代表不支持。"
+end
+
 local function stamp()
     return date("%m/%d %H:%M")
 end
@@ -68,7 +98,7 @@ local function toggle(command)
     local running = encounter()
     if running then return end
     if state.active or joinedLate then
-        if running == false or command == "end" then
+        if command == "end" then
             interrupt()
             joinedLate = false
         else
@@ -76,7 +106,15 @@ local function toggle(command)
         end
     end
     if view.busy then view.returnOpen = false; resume() end
-    if view.frame:IsShown() then view.frame:Hide() else chooseRole(); view:open() end
+    if command == "check" then
+        if not view.frame:IsShown() then chooseRole(); view:open() end
+        view:showChecks()
+    elseif view.frame:IsShown() then
+        view.frame:Hide()
+    else
+        chooseRole()
+        view:open()
+    end
 end
 
 local function initialize()
@@ -90,10 +128,14 @@ local function initialize()
         "PLAYER_REGEN_DISABLED","PLAYER_REGEN_ENABLED","ENCOUNTER_START","ENCOUNTER_END",
         "PLAYER_DEAD","PLAYER_ALIVE","PLAYER_UNGHOST"}) do
         local ok, registered = pcall(events.RegisterEvent, events, event)
-        if not ok or registered == false then supported = false end
+        if not ok or registered == false then
+            supported = false
+            if checks[event] then checks[event].failed = true end
+        end
     end
     local ok, registered = pcall(events.RegisterUnitEvent, events, "UNIT_SPELLCAST_SUCCEEDED", "player")
-    if not supported or not ok or registered == false then
+    if not ok or registered == false then checks.UNIT_SPELLCAST_SUCCEEDED.failed = true end
+    if not supported or checks.UNIT_SPELLCAST_SUCCEEDED.failed then
         view.footer:SetText("部分事件不可用 · 使用手记 /rrf")
         view.limited = true
     end
@@ -110,30 +152,39 @@ events:SetScript("OnEvent",function(_, event, ...)
     if event == "UNIT_SPELLCAST_SUCCEEDED" then
         if not state.active then return end
         local unit, _, id = ...
-        if public(unit, "string") == "player" and public(id, "number") then
-            state:cast(GetTime(),id)
-        end
+        if public(unit, "string") ~= "player" then return end
+        id = public(id, "number")
+        observe(event, id)
+        if id then state:cast(GetTime(),id) end
     elseif event == "ENCOUNTER_START" then
         local id, name, difficulty = ...
-        if not public(id, "number") then return end
-        if state:start(id, public(name, "string"), public(difficulty, "number"), GetTime(), stamp()) then
+        id, difficulty = public(id, "number"), public(difficulty, "number")
+        observe(event, id and difficulty)
+        if not id then
+            if not state.active then
+                joinedLate = true
+                view:combat("")
+            end
+            return
+        end
+        if state:start(id, public(name, "string"), difficulty, GetTime(), stamp()) then
             pending, joinedLate = nil, false
             view:combat(state.active[view.role])
         end
     elseif event == "ENCOUNTER_END" then
         local id, name, difficulty, _, code = ...
-        id = public(id, "number")
+        id, difficulty, code = public(id, "number"), public(difficulty, "number"), public(code, "number")
+        observe(event, id and difficulty and (code == 0 or code == 1))
         if state.active then
             if id and id ~= state.active.id then return end
-            local mode = public(difficulty, "number")
-            local mismatch = mode and state.active.difficulty and mode ~= state.active.difficulty
-            pending = state:finish(state.active.id, public(code, "number"), GetTime(), not id or mismatch)
+            local mismatch = difficulty and state.active.difficulty and difficulty ~= state.active.difficulty
+            pending = state:finish(state.active.id, code, GetTime(), not id or mismatch)
         elseif joinedLate then
             -- Re-entry can deliver END for the pull already closed at the loading screen.
             if not (pending and pending.result == "gap" and (not id or pending.id == id)) then
                 local a = state:manual(stamp())
                 a.name, a.result, a.id = public(name, "string") and ns.Review.clean(name) or "途中加入", "gap", id
-                a.difficulty = public(difficulty, "number")
+                a.difficulty = difficulty
                 pending = a
             end
         else
@@ -142,6 +193,7 @@ events:SetScript("OnEvent",function(_, event, ...)
         joinedLate = false
         resume()
     elseif event == "PLAYER_DEAD" then
+        if state.active then observe(event, true) end
         state:death(GetTime())
     elseif event == "PLAYER_ALIVE" or event == "PLAYER_UNGHOST" then
         if query(UnitIsDeadOrGhost, "player") == false then state:revive() end

@@ -28,7 +28,7 @@ Lua 测试按实际 TOC 顺序载入插件并从斜杠命令操作模拟界面�
    python3 -B -c 'import hashlib,pathlib,sys; from tools.package import build; data=build(pathlib.Path("."),sys.argv[1]); pathlib.Path("candidate.zip").write_bytes(data); print(hashlib.sha256(data).hexdigest())' X.Y.Z
    ```
 
-3. 按[实测清单](TESTING.md)在国服「无限」正式客户端核验该候选包。验证加载、战斗限制、权限不足时的回退、记录缺失和受影响的功能。只记录脱敏结论。实测通过后，在根目录 `release.json` 记录 `version`、`region`（CN）、`build`（完整客户端构建号）、`client_verified`（布尔真值）和 `sha256`（候选 ZIP 摘要）。维护者负责核对实测事实，CI 只能核对声明和包的一致性。
+3. 按[实测清单](TESTING.md)在国服「无限」正式客户端核验该候选包。验证加载、战斗限制、权限不足时的回退、记录缺失和受影响的功能。只记录脱敏结论。实测通过后，在根目录 `release.json` 记录 `version`、`region`（CN）、`track`（`forever-live`，只适用于国服无限正式服）、`build`（版本与构建号合成的四段数字）、`interface`（客户端报告的整数接口版本）、`client_verified`（布尔真值）和 `sha256`（候选 ZIP 摘要）。维护者负责核对实际服务器和实测事实。CI 检查分支声明、客户端版本、接口号、TOC 和包的一致性，无法证明实测已发生。
 4. 候选字节改变时，原记录即失效。先撤下失效记录或重新实测并更新记录。合并后核对 main 的完整提交号及 CI 成功状态。
 5. 由有写权限的维护者或获授权的自动维护流程选择同一工作流，输入精确版本和提交号。先保持发布关闭，验证候选包。确认条件满足后，使用相同参数开启发布。预检将重新执行。
 6. 只有发布作业能写入 GitHub。它只下载本次检查产物，复核 SHA-256 和远端 main，再创建指向该提交的全新标签。草稿上传后回下载并比对 ZIP 和校验文件，再转为正式发布。遇到已有标签、网络中断或草稿残留，先核对远端状态，禁止覆盖标签或盲目重试。
