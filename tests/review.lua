@@ -74,6 +74,46 @@ assert(R.clean(" |cffff0000测试|r\n   ") == "cffff0000测试r")
 assert(R.clean(string.rep("测", 100)) == string.rep("测", 48))
 assert(#R.clean(string.rep(string.char(128), 5000)) <= 48*4)
 assert(#R.new({saved=true,plans=1}).saved == 0)
+
+local live = R.new()
+live:boss(10, "boss1", "bossStart", 42)
+assert(live:start(100, "练习首领", 4, 10, "12/17 20:00"))
+local active = live.active
+for _,unit in ipairs({"boss", "boss0", "boss6", "boss10", "target", "xboss1", 1}) do
+    live:boss(11, unit, "bossStart", 42)
+end
+for _,kind in ipairs({"cast", "death", "bossCast", false}) do
+    live:boss(11, "boss1", kind, 42)
+end
+for _,value in ipairs({"11", false, -1, math.huge, 0/0}) do
+    live:boss(value, "boss1", "bossStart", 42)
+    live:boss(11, "boss1", "bossStart", value)
+end
+live:boss(9, "boss1", "bossStart", 42)
+live:boss(11, "boss1", "bossStart", 0)
+live:boss(11, "boss1", "bossStart", 42.5)
+assert(#active.events == 0 and #active.recentEvents == 0)
+live:cast(11, 7)
+live:boss(12, "boss1", "bossStart", 42)
+live:boss(12, "boss5", "bossStart", 42)
+live:boss(12, "boss1", "bossStart", 42) -- duplicate despite intervening unit
+live:boss(12, "boss1", "bossSuccess", 42)
+live:boss(12, "boss1", "bossSuccess", 43)
+assert(#live.recent == 1 and live.recent[1].id == 7)
+assert(live:death(13))
+live:boss(14, "boss1", "bossStop", 42)
+live:boss(14, "boss1", "bossStop", 42)
+assert(#active.deaths[1].casts == 1 and active.deaths[1].casts[1].id == 7)
+assert(#active.events == 7 and #active.recentEvents == 7)
+for i,event in ipairs(active.events) do assert(active.recentEvents[i] == event) end
+assert(active.events[2].unit == "boss1" and active.events[2].at == 2 and active.events[2].id == 42)
+assert(active.events[3].unit == "boss5" and active.events[3].kind == "bossStart")
+assert(active.events[4].kind == "bossSuccess" and active.events[5].id == 43)
+assert(active.events[7].kind == "bossStop" and active.events[7].at == 4)
+assert(live:pin(live:finish(100, 0, 16)))
+assert(not active.recentEvents and #active.events == 7)
+assert(not live.saved[1].events and not live.saved[1].recentEvents)
+
 local stress=R.new()
 for n=1,200 do
     local start=n*100
@@ -88,23 +128,34 @@ for n=1,200 do
         if i==6 then assert(#stress.active.events==512 and not stress.active.truncated) end
         stress:death(start+5+i)
     end
+    local latest=stress.active.recentEvents
+    assert(#latest==64 and latest[1]==stress.active.events[458])
+    assert(latest[64].kind=="death" and latest[64].at==15)
+    stress:boss(start+17,"boss2","bossSuccess",123)
+    stress:boss(start+16,"boss2","bossStart",123)
+    stress:boss(start+17,"boss2","bossSuccess",123)
+    assert(#latest==64 and latest[1]==stress.active.events[460])
+    assert(latest[63].kind=="bossStart" and latest[64].kind=="bossSuccess")
+    for i=2,#latest do assert(latest[i-1].at<=latest[i].at) end
     local item=stress:finish(n,0,start+99)
-    assert(#item.deaths==8 and stress.recent==nil)
-    assert(#item.events==512 and item.truncated and item.events[512].kind=="revive")
-    assert(item.events[1].id==1 and item.events[512].at==10.5)
+    assert(#item.deaths==8 and stress.recent==nil and not item.recentEvents)
+    assert(#item.events==512 and item.truncated and item.events[512].kind=="bossSuccess")
+    assert(item.events[1].id==1 and item.events[448].id==448)
+    assert(item.events[449]==latest[1] and item.events[512].at==17)
     assert(stress:pin(item))
 end
 assert(#stress.history==20 and #stress.saved==20)
 local function checkPrivate(t)
     for k,v in pairs(t) do
         assert(k~="casts" and k~="recent" and k~="history" and k~="bookmark")
-        assert(k~="events" and k~="truncated")
+        assert(k~="events" and k~="recentEvents" and k~="truncated")
         if type(v)=="table" then checkPrivate(v) end
     end
 end
+checkPrivate(live.db)
 checkPrivate(stress.db)
 local old = R.new({schema=1, saved={
-    {result="manual", stamp="12/17 19:50", leadNote="旧记录", extra="drop", events={{}}},
+    {result="manual", stamp="12/17 19:50", leadNote="旧记录", extra="drop", events={{}}, recentEvents={{}}},
     {result="failed", id=100, difficulty=4, memberNote="旧内容", member="旧安排",
         lead="旧任务", wiped=true, seconds=35, deaths={{at=20, casts={{}}}}},
     {result="kill", id=101, member="", leadNote="", wiped=false},
@@ -135,6 +186,7 @@ local limited = R.new({schema=1, saved=excess})
 assert(#limited.saved == 0 and #limited.db.legacy.saved == 20)
 assert(limited.db.legacy.saved[1].leadNote == string.rep("测", 48))
 assert(not limited:pin(limited.db.legacy.saved[1]))
+print("Boss event validation, deduplication, live tail and personal isolation passed")
 print("200 synthetic pulls, 100000 cast events and saved-data limits passed")
 print("Review state, death windows, retention and legacy isolation passed")
 

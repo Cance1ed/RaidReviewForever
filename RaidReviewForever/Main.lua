@@ -35,7 +35,7 @@ end
 
 -- These flags describe events since login. No payloads, names or timestamps are kept.
 local checks = {
-    ENCOUNTER_START={}, ENCOUNTER_END={}, PLAYER_DEAD={}, UNIT_SPELLCAST_SUCCEEDED={},
+    ENCOUNTER_START={}, ENCOUNTER_END={}, PLAYER_DEAD={}, UNIT_SPELLCAST_SUCCEEDED={}, BOSS={},
 }
 local function observe(event, complete)
     checks[event][complete and "seen" or "missing"] = true
@@ -60,7 +60,7 @@ function ns.diagnostics()
     return "客户端 "..field(version).."  ·  构建 "..field(build).."  ·  接口 "..field(toc)..
         "\n开战 "..status("ENCOUNTER_START").."       结束 "..status("ENCOUNTER_END")..
         "\n倒下 "..status("PLAYER_DEAD").."       本人施法 "..status("UNIT_SPELLCAST_SUCCEEDED")..
-        "\n仅本次登录，未观察不代表不支持。"
+        "\n首领施法 "..status("BOSS").."       未观察不代表不支持。"
 end
 
 local function stamp()
@@ -136,6 +136,12 @@ end
 
 local function toggle(command)
     if not view then return end
+    if command=="live" then view:toggleLive(); return end
+    if command=="replay" and state.active then
+        if not view.live.enabled then view:toggleLive() end
+        view.live:rewind()
+        return
+    end
     if locked() then return end
     local running = encounter()
     if running then return end
@@ -149,7 +155,10 @@ local function toggle(command)
         end
     end
     if view.busy then view.returnOpen = false; resume() end
-    if command == "check" then
+    if command=="replay" then
+        if not view.frame:IsShown() then chooseRole(); view:open() end
+        view:focusMoment()
+    elseif command == "check" then
         if not view.frame:IsShown() then chooseRole(); view:open() end
         view:showChecks()
     elseif view.frame:IsShown() then
@@ -157,6 +166,18 @@ local function toggle(command)
     else
         chooseRole()
         view:open()
+    end
+end
+
+-- The event also carries GUIDs. Do not inspect the caster GUID or interrupter.
+local bossKinds={UNIT_SPELLCAST_START="bossStart",UNIT_SPELLCAST_SUCCEEDED="bossSuccess",
+    UNIT_SPELLCAST_INTERRUPTED="bossStop"}
+local function bossEvent(frame,event,unit,_,id)
+    if not state.active then return end
+    unit,id=public(unit,"string"),public(id,"number")
+    observe("BOSS",unit==frame.token and id)
+    if unit==frame.token and id then
+        state:boss(GetTime(),unit,bossKinds[event],id)
     end
 end
 
@@ -178,6 +199,15 @@ local function initialize()
     end
     local ok, registered = pcall(events.RegisterUnitEvent, events, "UNIT_SPELLCAST_SUCCEEDED", "player")
     if not ok or registered == false then checks.UNIT_SPELLCAST_SUCCEEDED.failed = true end
+    for i=1,5 do
+        local watcher=CreateFrame("Frame",nil,UIParent)
+        watcher.token="boss"..i
+        watcher:SetScript("OnEvent",bossEvent)
+        for name in pairs(bossKinds) do
+            local ok,registered=pcall(watcher.RegisterUnitEvent,watcher,name,watcher.token)
+            if not ok or registered==false then checks.BOSS.failed=true end
+        end
+    end
     if not supported or checks.UNIT_SPELLCAST_SUCCEEDED.failed then
         view.footer:SetText("部分事件不可用 · /rrf check 查看详情")
         view.limited = true
@@ -228,10 +258,11 @@ events:SetScript("OnEvent",function(_, event, ...)
         else
             return
         end
+        view.live:bind(nil)
         resume()
     elseif event == "PLAYER_DEAD" then
         if state.active then observe(event, true) end
-        state:death(GetTime())
+        if state:death(GetTime()) and view.live.enabled then view.live:rewind() end
     elseif event == "PLAYER_ALIVE" or event == "PLAYER_UNGHOST" then
         if query(UnitIsDeadOrGhost, "player") == false then state:revive(GetTime()) end
     elseif event == "PLAYER_REGEN_DISABLED" then
