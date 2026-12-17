@@ -8,7 +8,7 @@
 
 1. 在 [CurseForge 的 0.1.0 Beta 1 文件页](https://www.curseforge.com/wow/addons/raidreviewforever/files/10379190) 找到 `RaidReviewForever-0.1.0-beta.1.zip`。适配目标为 WoW Forever 1.60.1。新项目获批前文件页可能不可见。已拿到同名测试包可直接进行下一步。请勿安装 GitHub 的 Code → Download ZIP 源码包。
 2. 退出游戏，解压 ZIP，把里面的 `RaidReviewForever` 文件夹复制到「无限」客户端的 `Interface\AddOns`。确认路径为 `Interface\AddOns\RaidReviewForever\RaidReviewForever.toc`，避免多套一层同名目录。
-3. 在角色选择页的插件列表启用插件。进游戏后脱战输入 `/rrf check` 检查版本和事件，再输入 `/rrf` 打开复盘。尚未打过首领时显示「未观察」属于正常情况。
+3. 在角色选择页的插件列表启用插件。进游戏后脱战输入 `/rrf` 打开复盘，点击「本机检查」查看版本和事件。也可直接输入 `/rrf check`。尚未打过首领时显示「未观察」属于正常情况。
 4. 如无法加载或记录有误，请在 [Issues](https://github.com/Cance1ed/RaidReviewForever/issues/new?template=bug.yml) 注明 Beta 文件号 `10379190`、客户端构建号、角色视角和复现步骤。请用脱敏文字描述，勿附原始日志。
 
 ## 怎么用
