@@ -806,4 +806,109 @@ do
     assert(p.foot:GetText():find("缺口"))
 end
 print("Public boss event filtering, live replay and ten-second review passed")
+-- Finish the automatic death clip before returning to the rolling event list.
+do
+    local c=client()
+    c:pull(1)
+    local live=c.ui.live
+    c:tick(10)
+    c:send("PLAYER_DEAD")
+    for i=1,4 do c.model:boss(10+i/5,"boss1","bossSuccess",40+i) end
+    c:tick(15.1)
+    live.frame:OnUpdate(5.1)
+    assert(live.lines[1]:GetText():find("本人倒下"),"automatic replay skipped its final event")
+    c:tick(16.1)
+    live.frame:OnUpdate(1)
+    assert(not live.clip and live.lines[4]:GetText():find("#44"))
+end
+do
+    local c=client()
+    local live=c.ui.live
+    c:pull(2)
+    for _,n in ipairs({1,12}) do
+        c:tick(n)
+        c:send("UNIT_SPELLCAST_SUCCEEDED","player",nil,n)
+    end
+    c:tick(13)
+    SlashCmdList.RAIDREVIEWFOREVER("replay")
+    c:tick(17.8)
+    live.frame:OnUpdate(4.8)
+    assert(live.lines[1]:GetText():find("#12"))
+    c:tick(18.5)
+    live.frame:OnUpdate(0.7)
+    assert(not live.clip and live.lines[1]:GetText():find("模拟施法") and live.lines[2]:GetText():find("#12"))
+end
+-- The client timestamps multiple events with the same frame time. A click
+-- must select the actual row, and later notifications cannot precede death.
+do
+    local c=client()
+    c:pull(8)
+    c:tick(5)
+    c:send("UNIT_SPELLCAST_SUCCEEDED","player",nil,1)
+    c:send("PLAYER_DEAD")
+    c.model:boss(5,"boss1","bossSuccess",808)
+    c:tick(5.1)
+    c:send("PLAYER_ALIVE")
+    c:tick(8)
+    c:send("PLAYER_DEAD")
+    c:finish(8,0)
+    c:leave()
+    local v=c.ui
+    c:slash()
+    v.toggle:click()
+    local p=v.player
+    p.rows[3]:click()
+    assert(p.index==3 and p.rows[3].active and v.expanded,"death selected the next event at 5s")
+    assert(v.details:GetText():find("模拟施法") and not v.details:GetText():find("808"),
+        "boss event received after death leaked into the window")
+    v.metrics[1]:click()
+    assert(p.index==2 and p.rows[2].active,"last cast did not select the actual player event")
+    p.rows[4]:click()
+    assert(p.index==4 and p.rows[4].active)
+    v.markers[2]:click()
+    assert(p.index==6 and v.death==2,"death at the end selected settlement")
+    v.markers[1]:click()
+    assert(p.index==3 and v.death==1)
+    p:seek(4.9)
+    p.speed=8
+    p:start()
+    p.frame:OnUpdate(0.08)
+    assert(p.events[p.index].kind=="revive" and v.death==1 and v.expanded)
+    p.frame:OnUpdate(0.4)
+    assert(p.index==7 and v.death==2 and not p.playing,"8x playback skipped a death")
+    v.keep:click()
+    assert(not c.model.saved[1].deaths[1].window)
+end
+do
+    local c=client()
+    c:pull(6)
+    for i=1,600 do
+        c:tick(i)
+        if i==480 then
+            c.model:boss(i,"boss1","bossSuccess",713)
+            c:send("PLAYER_DEAD")
+        elseif i==481 then
+            c:send("PLAYER_ALIVE")
+        else
+            c:send("UNIT_SPELLCAST_SUCCEEDED","player",nil,1)
+        end
+    end
+    c:tick(601)
+    c:finish(6,0)
+    c:leave()
+    local v=c.ui
+    v.bar:click()
+    local p=v.player
+    assert(p.time==470,"truncation redirected a death review to the end of combat")
+    p.frame:OnUpdate(10.1)
+    assert(v.expanded and v.details:GetText():find("713"))
+    assert(p.events[p.index].kind=="death" and p.events[p.index].at==480)
+    assert(p.foot:GetText():find("缺口"))
+    v.keep:click()
+    assert(not c.model.saved[1].deaths[1].event and not c.model.saved[1].deaths[1].window)
+    v.archiveTab:click()
+    v.markers[1]:click()
+    assert(p.events[p.index].kind=="death" and not v.details:GetText():find("713"))
+end
+print("Simultaneous events, accelerated replay and evidence across gaps passed")
 return client
