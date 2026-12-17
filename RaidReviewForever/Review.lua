@@ -79,9 +79,13 @@ function R:removePlan(role)
     return true
 end
 
+function R:canBind(a)
+    return not a or (a.result == "manual" and not a.id) or (a.id ~= nil and a.difficulty ~= nil)
+end
+
 function R:setPlan(role, text, a)
     if self.active or (role ~= "lead" and role ~= "member") then return false end
-    if a and a.id and not a.difficulty then return false end
+    if not self:canBind(a) then return false end
     text = R.clean(text)
     if text == "" and self:plan(role, a) == "" then return false end
     self.plans[role] = text ~= "" and {text=text, id=a and a.id,
@@ -161,7 +165,9 @@ function R:previous(a)
     if not comparable(a) then return end
     local found = false
     for _, item in ipairs(self.history) do
-        if found and item.id == a.id and item.difficulty == a.difficulty then
+        -- A fragment with missing identity could be the previous matching pull.
+        if found and item.result ~= "manual" and (not item.id or item.id == a.id)
+            and (not item.difficulty or item.difficulty == a.difficulty) then
             if comparable(item) then return item end
             return
         end
