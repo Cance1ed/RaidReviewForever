@@ -1,0 +1,323 @@
+-- A small, strict subset of the WoW frame API. Load the actual TOC in order.
+local function client(db, limited)
+    local c = {now=0, combat=false, boss=false, timers={}, objects={}, secret={}}
+    local methods = {}
+    for name in ("SetFrameStrata SetClampedToScreen SetMovable RegisterForDrag SetJustifyH " ..
+        "SetAutoFocus SetFontObject SetTextInsets SetMaxLetters SetCursorPosition ClearFocus " ..
+        "StartMoving StopMovingOrSizing SetScale SetAllPoints"):gmatch("%S+") do
+        methods[name] = function() end
+    end
+    function methods:SetSize(w,h) self.w, self.h = w,h end
+    function methods:GetWidth() return self.w end
+    function methods:GetHeight() return self.h end
+    function methods:SetPoint(_,_,_,x,y) self.x,self.y = x or 0,-(y or 0) end
+    function methods:SetColorTexture(...) self.color = {...} end
+    function methods:SetTextColor(...) self.color = {...} end
+    function methods:SetScript(k,f) self[k]=f end
+    function methods:RegisterEvent(k)
+        if k==limited then return false end
+        self.events[k]=true
+        return true
+    end
+    function methods:RegisterUnitEvent(k,unit)
+        assert(unit=="player")
+        return self:RegisterEvent(k)
+    end
+    function methods:EnableMouse(status) self.mouse=status end
+    function methods:SetText(value,typed)
+        assert(type(value)=="string")
+        self.labelText=value
+        if self.OnTextChanged then self:OnTextChanged(typed==true) end
+    end
+    function methods:GetText() return self.labelText or "" end
+    function methods:SetShown(visible)
+        if not visible and self.shown and self.OnHide then self:OnHide() end
+        self.shown=visible
+    end
+    function methods:Hide() self:SetShown(false) end
+    function methods:Show() self:SetShown(true) end
+    function methods:IsShown() return self.shown end
+    function methods:click()
+        assert(self.shown and self.OnClick and self.mouse~=false,"hidden or disabled")
+        self:OnClick()
+    end
+    local function make(kind,name,parent)
+        local f=setmetatable({kind=kind,parent=parent,shown=true,events={}}, {__index=methods})
+        if parent then table.insert(c.objects,f) end
+        return f
+    end
+    function methods:CreateFontString(_,_,font)
+        local t=make("FontString",nil,self)
+        t.font=font
+        return t
+    end
+    function methods:CreateTexture() return make("Texture",nil,self) end
+    UIParent=make("Frame")
+    UIParent:SetSize(1280,720)
+    CreateFrame=function(kind,name,parent)
+        local f=make(kind,name,parent)
+        if not parent then c.events=f end
+        return f
+    end
+    SlashCmdList, UISpecialFrames = {}, {}
+    GameFontHighlight = {}
+    RaidReviewForeverDB=db
+    GetTime=function() return c.now end
+    date=function() return "12/17 20:00" end
+    InCombatLockdown=function() return c.combat end
+    UnitIsGroupLeader=function(unit) assert(unit=="player"); return c.leader end
+    UnitIsDeadOrGhost=function() return false end
+    C_InstanceEncounter=nil
+    IsEncounterInProgress=function() return c.boss end
+    issecretvalue=function(x) return rawequal(x,c.secret) end
+    canaccessvalue=function(x) return not rawequal(x,c.secret) end
+    C_Timer={After=function(delay,fn) table.insert(c.timers,{c.now+delay,fn}) end}
+    C_Spell={GetSpellName=function(id)
+        assert(id~=c.secret)
+        if id==1 then return "模拟施法" end
+        if id==2 then return c.secret end
+        error("unavailable")
+    end}
+    function c:tick(t)
+        self.now=t
+        for i=#self.timers,1,-1 do
+            if self.timers[i][1]<=t then table.remove(self.timers,i)[2]() end
+        end
+    end
+    function c:send(event,...)
+        assert(self.events.events[event],event)
+        self.events:OnEvent(event,...)
+    end
+    function c:slash()
+        assert(SLASH_RAIDREVIEWFOREVER1=="/rrf")
+        SlashCmdList.RAIDREVIEWFOREVER("")
+    end
+    function c:pull(id)
+        self.boss=true
+        self:send("ENCOUNTER_START", id or 1, "模拟首领", 4, 20)
+        self.combat=true
+        self:send("PLAYER_REGEN_DISABLED")
+    end
+    function c:finish(id,code)
+        self.boss=false
+        self:send("ENCOUNTER_END",id,"模拟首领",4,20,code)
+    end
+    function c:leave()
+        self.combat=false
+        self:send("PLAYER_REGEN_ENABLED")
+    end
+    local ns={}
+    local dir="RaidReviewForever/"
+    for line in io.lines(dir.."RaidReviewForever.toc") do
+        if line:match("%.lua$") then assert(loadfile(dir..line))("RaidReviewForever",ns) end
+    end
+    local create=ns.newView
+    ns.newView=function(state)
+        c.model, c.ui=state,create(state)
+        return c.ui
+    end
+    c:send("ADDON_LOADED","Other")
+    assert(c.ui==nil)
+    c:send("ADDON_LOADED","RaidReviewForever")
+    c:send("PLAYER_ENTERING_WORLD")
+    return c
+end
+
+local c=client()
+local v,s=c.ui,c.model
+assert(not v.frame:IsShown() and not v.bar:IsShown())
+c:slash()
+assert(v.frame:IsShown() and not v.evidence:IsShown())
+v.task:SetText("先离开落点",true)
+v.apply:click()
+v.lead:click()
+assert(v.task:GetText()=="")
+v.task:SetText("近战先移动",true)
+v.task:OnEnterPressed()
+v.member:click()
+assert(v.task:GetText()=="先离开落点")
+c:send("PLAYER_REGEN_DISABLED")
+assert(not v.frame:IsShown() and not v.bar:IsShown())
+c:leave()
+assert(#s.history==0 and v.frame:IsShown())
+c:pull()
+assert(v.bar:IsShown() and not v.frame:IsShown() and v.bar.mouse==false)
+assert(v.label:GetText():find("先离开落点"))
+c:send("UNIT_SPELLCAST_SUCCEEDED","raid1",nil,777)
+c:send("UNIT_SPELLCAST_SUCCEEDED","player",nil,c.secret)
+c:send("UNIT_SPELLCAST_SUCCEEDED",c.secret,nil,777)
+c:tick(12)
+for i=1,3 do c:send("UNIT_SPELLCAST_SUCCEEDED","player",nil,i) end
+c:tick(13)
+c:send("PLAYER_DEAD")
+c:send("PLAYER_DEAD")
+c:leave()
+c:tick(17)
+assert(s.active and not v.frame:IsShown())
+c:finish(1,0)
+assert(v.frame:IsShown() and not v.bar:IsShown() and #s.history==1)
+assert(#s.history[1].deaths[1].casts==3)
+v.evidence:click()
+assert(v.details:GetText():find("模拟施法") and v.details:GetText():find("技能 #2"))
+assert(v.details:GetText():find("技能 #3") and not v.details:GetText():find("777"))
+v.note:SetText("第一次观察",true)
+v.task:SetText("草稿",true)
+v.keep:click()
+assert(v.task:GetText()=="草稿" and v.taskTitle:GetText():find("未生效"))
+v.evidence:click()
+assert(v.taskTitle:GetText():find("未生效"))
+v.lead:click()
+assert(not v.details:GetText():find("模拟施法") and v.note:GetText()=="")
+v.wipe:click()
+assert(s.saved[1].wiped)
+v.member:click()
+assert(v.note:GetText()=="第一次观察" and v.task:GetText()=="草稿")
+v.task:SetText("仅此首领",true)
+v.apply:click()
+c:slash()
+c:tick(20)
+c:pull(2)
+assert(not v.bar:IsShown())
+c:finish(2,1)
+assert(not v.bar:IsShown() and not v.frame:IsShown())
+c:leave()
+assert(v.bar:IsShown())
+v.bar:click()
+assert(v:current().result=="kill" and v.task:GetText()=="")
+v.older:click()
+assert(v.task:GetText()=="仅此首领")
+v.newer:click()
+c:tick(25)
+c:pull()
+c:leave()
+c:finish(1,0)
+c:tick(26)
+c:pull()
+c:tick(30)
+assert(s.active and s.active.start==26)
+c.boss=false
+c:leave()
+c:tick(34)
+assert(v:current().result=="gap")
+-- Same boss/difficulty only. Never compare a fragment or another difficulty.
+c:tick(36)
+c:pull(9)
+c:finish(9,0)
+c:leave()
+assert(not v.compare:IsShown())
+c:tick(37)
+c:pull(9)
+c:send("PLAYER_DEAD")
+c:finish(9,1)
+c:leave()
+assert(v.compare:IsShown())
+v.compare:click()
+assert(v.details:GetText():find("上把") and v.details:GetText():find("首次倒下"))
+v.lead:click()
+v.compare:click()
+assert(not v.details:GetText():find("首次倒下"))
+v.member:click()
+c:send("ENCOUNTER_START",9,"模拟首领",5,20)
+c:send("ENCOUNTER_END",9,"模拟首领",5,20,1)
+assert(not v.compare:IsShown())
+local beforeTravel=#s.history
+c:tick(39)
+c:pull()
+c:send("PLAYER_LEAVING_WORLD")
+c.combat=false
+c:send("PLAYER_ENTERING_WORLD")
+c:finish(1,0)
+assert(s.history[1].result=="gap")
+assert(#s.history==beforeTravel+1,"one interrupted pull must not produce two records")
+local reloaded=client(RaidReviewForeverDB,"UNIT_SPELLCAST_SUCCEEDED")
+reloaded:slash()
+local u=reloaded.ui
+assert(u.limited and u:current()==nil)
+assert(u.remove:IsShown() and u.status:GetText():find("模拟首领"))
+u.remove:click()
+assert(not u.remove:IsShown() and not reloaded.model.plans.member)
+assert(reloaded.model.plans.lead)
+u.archiveTab:click()
+assert(u:current().memberNote=="第一次观察" and not u.note:IsShown())
+u.evidence:click()
+assert(u.details:GetText():find("不含施法"))
+u.clear:click()
+reloaded:tick(6)
+u.clear:click()
+assert(#u.state.saved==1)
+u.clear:click()
+assert(#u.state.saved==0 and next(RaidReviewForeverDB.plans)==nil)
+u.session:click()
+u.add:click()
+assert(u:current().result=="manual")
+local late=client()
+late.boss=true
+late:send("PLAYER_ENTERING_WORLD")
+late:finish(45,1)
+late:finish(45,1)
+assert(#late.model.history==1 and late.model.history[1].result=="gap")
+assert(late.model.history[1].seconds==nil)
+late:tick(43)
+late:pull()
+late:leave()
+IsEncounterInProgress=nil
+late:tick(48)
+assert(late.model.active)
+SlashCmdList.RAIDREVIEWFOREVER("end")
+assert(not late.model.active and late.model.history[1].result=="gap")
+local guarded=client()
+C_InstanceEncounter={IsEncounterInProgress=function() return guarded.boss end}
+IsEncounterInProgress=nil
+guarded:pull()
+guarded:send("PLAYER_DEAD")
+guarded:leave()
+SlashCmdList.RAIDREVIEWFOREVER("end")
+assert(guarded.model.active and not guarded.ui.frame:IsShown(),"premature end while boss active")
+UnitIsDeadOrGhost=function() error("restricted") end
+guarded:send("PLAYER_ALIVE")
+guarded:send("PLAYER_DEAD")
+assert(#guarded.model.active.deaths==1)
+UnitIsDeadOrGhost=function() return false end
+guarded:send("PLAYER_UNGHOST")
+guarded:send("PLAYER_DEAD")
+assert(#guarded.model.active.deaths==2)
+guarded:finish(1,0)
+assert(guarded.model.history[1].result=="failed")
+guarded.boss=true
+guarded:send("PLAYER_ENTERING_WORLD")
+guarded:finish(2,1)
+assert(guarded.model.history[1].result=="gap" and guarded.model.history[1].id==2)
+guarded:pull()
+guarded:send("ENCOUNTER_END",1,"模拟首领",5,20,1)
+guarded.boss=false
+guarded:leave()
+assert(guarded.model.history[1].result=="gap" and guarded.model.history[1].id==1)
+guarded:pull()
+guarded.boss=false
+guarded:leave()
+guarded:tick(4)
+assert(not guarded.model.active and guarded.model.history[1].result=="gap")
+local unknown=client()
+unknown:send("ENCOUNTER_START",1,"测试",unknown.secret,20)
+unknown:finish(1,0)
+unknown:slash()
+unknown.ui.task:SetText("不要误用",true)
+unknown.ui.apply:click()
+assert(not unknown.model.plans.member and unknown.ui.status:GetText():find("难度"))
+local full=client()
+full:slash()
+for i=1,20 do
+    full.ui.add:click()
+    full.ui.keep:click()
+end
+local oldest=full.model.saved[20]
+full.ui.add:click()
+full.ui.keep:click()
+assert(full.model.saved[20]==oldest and full.ui.keep.caption:GetText():find("确认"))
+full:tick(6)
+full.ui.keep:click()
+assert(full.model.saved[20]==oldest)
+full.ui.keep:click()
+assert(full.model.saved[20]~=oldest and #full.model.saved==20)
+print("TOC loading, slash command, UI and encounter lifecycle passed")
+return client
