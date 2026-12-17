@@ -96,10 +96,10 @@ local function closeFragment(id, name, difficulty)
         and (not difficulty or not prior.difficulty or prior.difficulty == difficulty) then
         pending = prior
     else
-        local a = state:manual(stamp())
+        local a = state:fragment(stamp())
         local label = ns.Review.clean(name)
         a.name = label ~= "" and label or joinedLate.name
-        a.result, a.id, a.difficulty = "gap", id, difficulty
+        a.id, a.difficulty = id, difficulty
         pending = a
     end
     joinedLate = nil
@@ -179,7 +179,7 @@ local function initialize()
     local ok, registered = pcall(events.RegisterUnitEvent, events, "UNIT_SPELLCAST_SUCCEEDED", "player")
     if not ok or registered == false then checks.UNIT_SPELLCAST_SUCCEEDED.failed = true end
     if not supported or checks.UNIT_SPELLCAST_SUCCEEDED.failed then
-        view.footer:SetText("部分事件不可用 · 使用手记 /rrf")
+        view.footer:SetText("部分事件不可用 · /rrf check 查看详情")
         view.limited = true
     end
     chooseRole()
@@ -208,12 +208,12 @@ events:SetScript("OnEvent",function(_, event, ...)
             closing = nil
             if state.active then interrupt() end
             joinedLate = joinedLate or {name="首领未确认"}
-            view:combat("")
+            view:combat()
             return
         end
         if state:start(id, public(name, "string"), difficulty, GetTime(), stamp()) then
             pending, joinedLate, closing = nil, nil, nil
-            view:combat(state.active[view.role])
+            view:combat()
         end
     elseif event == "ENCOUNTER_END" then
         local id, name, difficulty, _, code = ...
@@ -233,10 +233,10 @@ events:SetScript("OnEvent",function(_, event, ...)
         if state.active then observe(event, true) end
         state:death(GetTime())
     elseif event == "PLAYER_ALIVE" or event == "PLAYER_UNGHOST" then
-        if query(UnitIsDeadOrGhost, "player") == false then state:revive() end
+        if query(UnitIsDeadOrGhost, "player") == false then state:revive(GetTime()) end
     elseif event == "PLAYER_REGEN_DISABLED" then
         fighting, closing = true, nil
-        view:combat(state.active and state.active[view.role] or "")
+        view:combat()
     elseif event == "PLAYER_REGEN_ENABLED" then
         fighting = false
         if state.active or joinedLate then
@@ -248,7 +248,7 @@ events:SetScript("OnEvent",function(_, event, ...)
     elseif event == "PLAYER_LEAVING_WORLD" then
         closing = nil
         interrupt()
-        view:combat("")
+        view:combat()
     elseif event == "PLAYER_ENTERING_WORLD" then
         closing = nil
         fighting = query(InCombatLockdown) == true
@@ -258,7 +258,7 @@ events:SetScript("OnEvent",function(_, event, ...)
         elseif joinedLate then
             closeFragment()
         end
-        if fighting or joinedLate then view:combat("") else resume() end
+        if fighting or joinedLate then view:combat() else resume() end
     elseif event == "GROUP_ROSTER_UPDATE" then
         chooseRole()
     end

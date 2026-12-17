@@ -11,7 +11,8 @@ end
 -- Limit by UTF-8 characters, and never treat user text as WoW markup.
 function R.clean(text)
     if type(text) ~= "string" then return "" end
-    text = text:gsub("|", ""):gsub("%c", " "):match("^%s*(.-)%s*$")
+    -- Bound malformed saved strings too, even if no UTF-8 start bytes occur.
+    text = text:sub(1, 48*4):gsub("|", ""):gsub("%c", " "):match("^%s*(.-)%s*$")
     local n = 0
     for pos in text:gmatch("()[%z\1-\127\194-\244][\128-\191]*") do
         n = n + 1
@@ -20,16 +21,23 @@ function R.clean(text)
     return text
 end
 
-local outcomes = {kill=true, failed=true, unknown=true, gap=true, manual=true}
-local function summary(a)
-    if type(a) ~= "table" or not outcomes[a.result] then return end
+local outcomes = {kill=true, failed=true, unknown=true, gap=true}
+local function summary(a, legacy)
+    if type(a) ~= "table" or not (outcomes[a.result] or (legacy and a.result == "manual")) then return end
     local copy = {
         id=number(a.id), difficulty=number(a.difficulty), name=R.clean(a.name),
         stamp=R.clean(a.stamp), seconds=number(a.seconds), result=a.result,
-        member=R.clean(a.member), lead=R.clean(a.lead),
-        memberNote=R.clean(a.memberNote), leadNote=R.clean(a.leadNote),
-        wiped=a.result == "failed" and a.wiped == true, deaths={},
+        deaths={},
     }
+    if legacy then
+        for _, key in ipairs({"member", "lead", "memberNote", "leadNote"}) do
+            local text = R.clean(a[key])
+            if text ~= "" then copy[key] = text end
+        end
+        if a.result == "failed" and a.wiped == true then copy.wiped = true end
+        if a.result ~= "manual" and not copy.wiped and not copy.member and not copy.lead
+            and not copy.memberNote and not copy.leadNote then return end
+    end
     if type(a.deaths) == "table" then
         for i=1,math.min(#a.deaths, 8) do
             local d = a.deaths[i]
@@ -41,56 +49,41 @@ local function summary(a)
     return copy
 end
 
-function R.new(db)
-    local saved, plans = {}, {}
-    if type(db) == "table" and db.schema == 1 then
-        if type(db.saved) == "table" then
-            for i=1,math.min(#db.saved, 20) do
-                local a = summary(db.saved[i])
-                if a then saved[#saved+1] = a end
-            end
+local function summaries(rows, legacy)
+    local saved = {}
+    if type(rows) == "table" then
+        for i=1,math.min(#rows, 20) do
+            local a = summary(rows[i], legacy)
+            if a then saved[#saved+1] = a end
         end
-        if type(db.plans) == "table" then
-            for _, role in ipairs({"member", "lead"}) do
-                local p = db.plans[role]
-                if type(p) == "table" then
-                    plans[role] = {text=R.clean(p.text), id=number(p.id),
+    end
+    return saved
+end
+
+-- Only schema 1 migrates live fields. Later loads revalidate the isolated copy.
+local function privateArchive(source)
+    if type(source) ~= "table" then return end
+    local saved, plans = summaries(source.saved, true), {}
+    if type(source.plans) == "table" then
+        for _, role in ipairs({"member", "lead"}) do
+            local p = source.plans[role]
+            if type(p) == "table" then
+                local text = R.clean(p.text)
+                if text ~= "" then
+                    plans[role] = {text=text, id=number(p.id),
                         difficulty=number(p.difficulty), name=R.clean(p.name)}
                 end
             end
         end
     end
-    return setmetatable({history={}, saved=saved, plans=plans,
-        db={schema=1, saved=saved, plans=plans}}, R)
+    if #saved > 0 or next(plans) then return {saved=saved, plans=plans} end
 end
 
-function R:plan(role, attempt)
-    local p = self.plans[role]
-    if not p then return "" end
-    if p.id and (not p.difficulty or not attempt or p.id ~= attempt.id or p.difficulty ~= attempt.difficulty) then
-        return ""
-    end
-    return p.text
-end
-
-function R:removePlan(role)
-    if self.active or not self.plans[role] then return false end
-    self.plans[role] = nil
-    return true
-end
-
-function R:canBind(a)
-    return not a or (a.result == "manual" and not a.id) or (a.id ~= nil and a.difficulty ~= nil)
-end
-
-function R:setPlan(role, text, a)
-    if self.active or (role ~= "lead" and role ~= "member") then return false end
-    if not self:canBind(a) then return false end
-    text = R.clean(text)
-    if text == "" and self:plan(role, a) == "" then return false end
-    self.plans[role] = text ~= "" and {text=text, id=a and a.id,
-        difficulty=a and a.difficulty, name=a and a.name} or nil
-    return true
+function R.new(db)
+    if type(db) ~= "table" or (db.schema ~= 1 and db.schema ~= 2) then db = {} end
+    local saved = summaries(db.saved)
+    local legacy = privateArchive(db.schema == 1 and db or db.legacy)
+    return setmetatable({history={}, saved=saved, db={schema=2, saved=saved, legacy=legacy}}, R)
 end
 
 local function prepend(list, a)
@@ -107,26 +100,38 @@ function R:start(id, name, difficulty, now, stamp)
         self:finish(self.active.id, nil, now, true)
     end
     local a = {id=id, name=R.clean(name), difficulty=difficulty, start=now,
-        stamp=stamp, deaths={}, memberNote="", leadNote=""}
+        stamp=stamp, deaths={}, events={}}
     if a.name == "" then a.name = "首领 #" .. id end
-    a.member, a.lead = self:plan("member", a), self:plan("lead", a)
     self.active, self.recent, self.dead = a, {}, false
     return true
 end
 
+-- Session-only replay. Keep the first 512 events and flag any omitted tail.
+local function record(a, now, kind, id)
+    local events = a.events
+    if #events >= 512 then
+        a.truncated = true
+        return
+    end
+    events[#events+1] = {at=now-a.start, kind=kind, id=id}
+end
+
 function R:cast(now, id)
-    if not self.active or self.dead or not number(id) then return end
+    local a = self.active
+    if not a or self.dead or not number(id) or not number(now) or now < a.start then return end
     local list = self.recent
     local last = list[#list]
     if last and last.time == now and last.id == id then return end
     if #list == 3 then table.remove(list, 1) end
     list[#list+1] = {id=id, time=now}
+    record(a, now, "cast", id)
 end
 
 function R:death(now)
     local a = self.active
-    if not a or self.dead or now < a.start then return false end
+    if not a or self.dead or not number(now) or now < a.start then return false end
     self.dead = true
+    record(a, now, "death")
     if #a.deaths >= 8 then return false end
     local d = {at=now-a.start, casts={}}
     for _, cast in ipairs(self.recent) do
@@ -140,8 +145,11 @@ function R:death(now)
     return true
 end
 
-function R:revive()
+function R:revive(now)
+    local a = self.active
+    if not a or not self.dead then return end
     self.dead = false
+    if number(now) and now >= a.start then record(a, now, "revive") end
 end
 
 function R:finish(id, code, now, interrupted)
@@ -167,7 +175,7 @@ function R:previous(a)
     local count, seconds = 1, a.seconds
     for _, item in ipairs(self.history) do
         -- A fragment with missing identity could be the previous matching pull.
-        if found and item.result ~= "manual" and (not item.id or item.id == a.id)
+        if found and (not item.id or item.id == a.id)
             and (not item.difficulty or item.difficulty == a.difficulty) then
             if not comparable(item) then break end
             previous = previous or item
@@ -178,24 +186,15 @@ function R:previous(a)
     if previous then return previous, count, seconds end
 end
 
-function R:manual(stamp)
+function R:fragment(stamp)
     if self.active then return end
-    return prepend(self.history, {name="手动补记", result="manual", stamp=stamp,
-        member="", lead="", memberNote="", leadNote="", deaths={}})
+    return prepend(self.history, {name="途中加入", result="gap", stamp=stamp, deaths={}})
 end
 
 function R:pinned(a)
     if not a then return end
     for i, saved in ipairs(self.saved) do
         if saved == a or saved == a.bookmark then return i end
-    end
-end
-
-function R:changed(a)
-    local i = self:pinned(a)
-    if i and self.saved[i] ~= a then
-        local copy = summary(a)
-        self.saved[i], a.bookmark = copy, copy
     end
 end
 
@@ -207,12 +206,14 @@ function R:pin(a)
         a.bookmark = nil
         return false
     end
-    a.bookmark = prepend(self.saved, summary(a))
+    local copy = summary(a)
+    if not copy then return false end
+    a.bookmark = prepend(self.saved, copy)
     return true
 end
 
 function R:clear()
     if self.active then return end
-    self.history, self.saved, self.plans = {}, {}, {}
-    self.db.saved, self.db.plans = self.saved, self.plans
+    self.history, self.saved = {}, {}
+    self.db.saved, self.db.legacy = self.saved, nil
 end
