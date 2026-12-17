@@ -60,6 +60,9 @@ end
 
 local function clock(t)
     if not t then return "时长未知" end
+    if t >= 3600 then
+        return ("%d:%02d:%02d"):format(math.floor(t/3600), math.floor(t/60)%60, math.floor(t%60))
+    end
     return ("%02d:%02d"):format(math.floor(t/60), math.floor(t%60))
 end
 
@@ -290,7 +293,7 @@ function ns.newView(state)
         self.add:SetShown(not self.archive)
         self.keep:SetShown(a ~= nil)
         self.wipe:SetShown(a ~= nil and not self.archive and a.result == "failed")
-        local previous = state:previous(a)
+        local previous, count, seconds = state:previous(a)
         self.evidence:SetShown(a ~= nil)
         self.compare:SetShown(previous ~= nil)
         self.compare.caption:SetText(self.comparing and "关闭对照" or "对照上把")
@@ -336,7 +339,14 @@ function ns.newView(state)
             self.fact:SetText(a.result == "kill" and "已击杀。复核这次口令是否清楚，保留有效的安排。"
                 or "未击杀的原因尚未确定。先核对分工，再改一句口令。")
         elseif d then
-            self.fact:SetText(("本机在 %s 观察到我倒下。可以核对此前的个人施法。"):format(clock(d.at)))
+            if a.seconds and d.at <= a.seconds then
+                local hint = not d.casts and "摘要不含施法。" or
+                    (#d.casts == 0 and "此前 5 秒未读到施法。" or "可核对此前 5 秒的施法。")
+                self.fact:SetText(("我在 %s 倒下，距本把结束 %s。%s"):format(
+                    clock(d.at), clock(a.seconds-d.at), hint))
+            else
+                self.fact:SetText(("我在 %s 倒下。本把结束时间无法核对。"):format(clock(d.at)))
+            end
         else
             self.fact:SetText("本机未记录到我倒下。先检查自己的任务是否完成。")
         end
@@ -352,8 +362,9 @@ function ns.newView(state)
             end
             local changed = a[self.role] ~= previous[self.role]
             self.details:SetText("上把  /  "..facts(previous).."\n本把  /  "..facts(a)..
-                "\n"..(changed and "两把的任务有变化。" or "两把的任务相同。").."时长差异不能说明原因。")
-            self.status:SetText("只对照本次登录内同一首领、同一难度的前一次完整记录。")
+                ("\n截至本把可核对 %d 把  ·  战斗合计 %s\n"):format(count,clock(seconds))..
+                (changed and "两把的任务有变化。" or "两把的任务相同。").."时长差异不能说明原因。")
+            self.status:SetText("限本次登录最近 20 条内同首领、同难度的完整记录，合计不含休整。")
         elseif not self.expanded then
             self.details:SetText("本把任务  /  "..task.."\n只保留你主动选择的摘要。手记不代表系统判定。")
         elseif lead then

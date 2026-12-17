@@ -163,16 +163,19 @@ function R:previous(a)
             and (item.result == "kill" or item.result == "failed")
     end
     if not comparable(a) then return end
-    local found = false
+    local found, previous = false, nil
+    local count, seconds = 1, a.seconds
     for _, item in ipairs(self.history) do
         -- A fragment with missing identity could be the previous matching pull.
         if found and item.result ~= "manual" and (not item.id or item.id == a.id)
             and (not item.difficulty or item.difficulty == a.difficulty) then
-            if comparable(item) then return item end
-            return
+            if not comparable(item) then break end
+            previous = previous or item
+            count, seconds = count + 1, seconds + item.seconds
         end
         if item == a then found = true end
     end
+    if previous then return previous, count, seconds end
 end
 
 function R:manual(stamp)
