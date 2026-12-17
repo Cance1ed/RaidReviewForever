@@ -175,8 +175,8 @@ function ns.newView(state)
         if v.busy then return end
         local value = clean(v.task:GetText())
         local a = v:current()
-        if a and a.id and not a.difficulty then
-            v.status:SetText("当前难度未知，不能绑定任务。可在“补记一把”中设置通用任务。")
+        if not state:canBind(a) then
+            v.status:SetText("首领或难度未知，原任务不变。请用“补记一把”设置通用任务。")
             return
         end
         if state:setPlan(v.role, value, a) then
@@ -299,7 +299,8 @@ function ns.newView(state)
         self.savedNote:SetShown(not a or self.archive)
         self.noteTitle:SetText(lead and "我的指挥手记 · 仅本机" or "我的观察 · 仅本机")
         self.taskTitle:SetText((lead and "下一把口令" or "我的下一步") ..
-            (a and a.id and (a.difficulty and "  /  当前首领与难度 " .. a.difficulty or "  /  难度未知") or "  /  通用任务") ..
+            (not state:canBind(a) and "  /  首领或难度未知" or
+             a and a.id and "  /  当前首领与难度 " .. a.difficulty or "  /  通用任务") ..
             (draft()[self.role] and "  ·  草稿未生效" or ""))
         self.footer:SetText(self.limited and "部分事件不可用  ·  仅供参考  ·  /rrf" or "仅此角色  ·  摘要 "..#state.saved.." / 20  ·  /rrf")
         local p = state.plans[self.role]
