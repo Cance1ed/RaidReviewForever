@@ -116,9 +116,10 @@ local function record(a, now, kind, id, unit)
     if #recent > 64 then table.remove(recent, 1) end
     if #events >= 512 then
         a.truncated = true
-        return
+    else
+        events[#events+1] = event
     end
-    events[#events+1] = event
+    return event
 end
 
 local bossKinds = {bossStart=true, bossSuccess=true, bossStop=true}
@@ -150,9 +151,19 @@ function R:death(now)
     local a = self.active
     if not a or self.dead or not number(now) or now < a.start then return false end
     self.dead = true
-    record(a, now, "death")
+    local event = record(a, now, "death")
     if #a.deaths >= 8 then return false end
-    local d = {at=now-a.start, casts={}}
+    local d = {at=event.at, event=event, casts={}, window={}}
+    -- Freeze the evidence now. A later boss notification can share this
+    -- timestamp, and the middle of a long replay may be dropped at finish.
+    for i=#a.recentEvents,1,-1 do
+        local e = a.recentEvents[i]
+        if event.at-e.at > 5 or (e~=event and (e.kind=="death" or e.kind=="revive")) then break end
+        if e~=event and e.at<=event.at then
+            table.insert(d.window,1,e)
+            if #d.window==3 then break end
+        end
+    end
     for _, cast in ipairs(self.recent) do
         local before = now - cast.time
         if before >= 0 and before <= 5 then

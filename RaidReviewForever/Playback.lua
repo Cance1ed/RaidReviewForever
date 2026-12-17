@@ -41,7 +41,7 @@ function ns.newPlayback(parent,ui,close,seek)
         else return event.label,muted end
     end
     p.resolve=resolve
-    local function paint()
+    local function paint(target,advancing)
         local t=p.time
         p.elapsed:SetText(clock(t)..(".%d"):format(math.floor(t*10)%10))
         local ratio=t/p.duration
@@ -51,16 +51,31 @@ function ns.newPlayback(parent,ui,close,seek)
         local i=p.index or 1
         while i>1 and p.events[i].at>t do i=i-1 end
         while p.events[i+1] and p.events[i+1].at<=t do i=i+1 end
+        -- A frame can contain several events. Clicking selects the exact
+        -- occurrence, while normal playback follows the last one at that time.
+        if target then
+            for j=i,1,-1 do
+                local event=p.events[j]
+                if event.at<t then break end
+                if event==target or event.summary==target then i=j; break end
+            end
+        end
         if i==p.index then return end
+        local previous=p.index
         p.index=i
-        if p.events[i].kind=="death" and p.onDeath then p:onDeath(p.events[i].at) end
+        if p.onDeath then
+            local from=advancing and previous and previous+1 or i
+            for j=i,from,-1 do
+                if p.events[j].kind=="death" then p:onDeath(p.events[j]); break end
+            end
+        end
         local first=math.max(1,math.min(i-5,#p.events-11))
         for n,row in ipairs(p.rows) do
             local pos=first+n-1
             local event=p.events[pos]
             row:SetShown(event~=nil)
             if event then
-                row.at=event.at
+                row.event=event
                 local title,color=resolve(event)
                 row:select(pos==i)
                 row.stamp:SetText(clock(event.at)..(".%d"):format(math.floor(event.at*10)%10))
@@ -75,11 +90,11 @@ function ns.newPlayback(parent,ui,close,seek)
         f:SetScript("OnUpdate",nil)
         self.play.caption:SetText("播放")
     end
-    function p:seek(t)
+    function p:seek(t,target)
         self:stop()
         if not self.duration then return end
         self.time=math.max(0,math.min(t,self.duration))
-        paint()
+        paint(target)
     end
     rail:SetScript("OnClick",function()
         local x=GetCursorPosition()/rail:GetEffectiveScale()-rail:GetLeft()
@@ -91,7 +106,7 @@ function ns.newPlayback(parent,ui,close,seek)
         if since<0.05 then return end
         p.time=math.min(p.time+since*p.speed,p.duration)
         since=0
-        paint()
+        paint(nil,true)
         if p.time>=p.duration then p:stop() end
     end
     p.back=button(body,"-5 秒",18,65,59,function() p:seek(p.time-5) end)
@@ -113,7 +128,7 @@ function ns.newPlayback(parent,ui,close,seek)
     text(body,26,118,74,26,muted,ui.small):SetText("时间")
     text(body,106,118,164,26,muted,ui.small):SetText("本机事件")
     for i=1,12 do
-        local row=button(body,"",12,145+(i-1)*31,276,function(b) p:seek(b.at) end,"quiet",31)
+        local row=button(body,"",12,145+(i-1)*31,276,function(b) p:seek(b.event.at,b.event) end,"quiet",31)
         row.stamp=text(row,14,0,77,31,muted,ui.small)
         row.name=text(row,94,0,178,31,light,ui.small)
         p.rows[i]=row
@@ -139,17 +154,31 @@ function ns.newPlayback(parent,ui,close,seek)
                 if ev.at<=a.seconds then seq[#seq+1]=ev end
                 if a.truncated and i==448 then
                     seq[#seq+1]={at=ev.at,kind="gap",label="此后记录有缺口"}
+                    -- Only the captured death windows survive in the middle.
+                    -- A window can straddle either boundary of the gap.
+                    local retained={}
+                    for _,event in ipairs(a.events) do retained[event]=true end
+                    local function include(event)
+                        if not retained[event] and event.at<=a.seconds then
+                            seq[#seq+1]=event
+                            retained[event]=true
+                        end
+                    end
+                    for _,death in ipairs(a.deaths) do
+                        for _,prior in ipairs(death.window) do include(prior) end
+                        include(death.event)
+                    end
                 end
             end
         else
             for _,d in ipairs(a.deaths) do
-                if d.at<=a.seconds then seq[#seq+1]={at=d.at,kind="death"} end
+                if d.at<=a.seconds then seq[#seq+1]={at=d.at,kind="death",summary=d} end
             end
         end
         seq[#seq+1]={at=a.seconds,kind="end",label=ui.result[a.result]}
         self.events=seq
         self.foot:SetText(demo and "演示数据，仅供试用" or not a.events and "保留摘要仅含起止和倒下时刻" or
-            a.truncated and "仅含前 448 和末 64 条，中段有缺口" or "本机可见的本人和首领事件")
+            a.truncated and "中段有缺口，仅保留倒下及附近事件" or "本机可见的本人和首领事件")
         paint()
     end
     return p
@@ -177,7 +206,12 @@ function ns.newLive(ui,resolve)
         if clip then
             local playhead=clip.first+(now-clip.start)*2
             if playhead<clip.last then t=playhead
-            else live.clip=nil end
+            elseif clip.auto and (not clip.shown or now-clip.shown<0.6) then
+                -- Keep the actual death visible even if the real-time feed
+                -- advanced by more than the four available rows.
+                clip.shown=clip.shown or now
+                t=clip.last
+            else live.clip,live.last=nil,false end
         end
         local list=live.clip and live.clip.events or a.recentEvents
         live.clock:SetText((live.clip and "回看 2x   " or "实时   ")..ui.clock(t).."    "..ui.short(a.name,9))
@@ -209,12 +243,12 @@ function ns.newLive(ui,resolve)
         f:SetScript("OnUpdate",a and tick or nil)
         if a then update() end
     end
-    function live:rewind()
+    function live:rewind(auto)
         local a=self.attempt
         if not a or not a.start then return end
         local now=GetTime()
         local last=now-a.start
-        local clip={first=math.max(0,last-10),last=last,start=now,events={}}
+        local clip={first=math.max(0,last-10),last=last,start=now,events={},auto=auto}
         for _,ev in ipairs(a.recentEvents) do
             if ev.at>=clip.first then clip.events[#clip.events+1]=ev end
         end

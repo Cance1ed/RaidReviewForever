@@ -262,7 +262,7 @@ events:SetScript("OnEvent",function(_, event, ...)
         resume()
     elseif event == "PLAYER_DEAD" then
         if state.active then observe(event, true) end
-        if state:death(GetTime()) and view.live.enabled then view.live:rewind() end
+        if state:death(GetTime()) and view.live.enabled then view.live:rewind(true) end
     elseif event == "PLAYER_ALIVE" or event == "PLAYER_UNGHOST" then
         if query(UnitIsDeadOrGhost, "player") == false then state:revive(GetTime()) end
     elseif event == "PLAYER_REGEN_DISABLED" then

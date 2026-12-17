@@ -2,7 +2,7 @@
 ## Title: RaidReviewForever - 团本复盘
 ## Notes: 团本战中回看、首领施法分析与关键片段复盘。输入 /rrf 打开。
 ## Author: Cance1ed
-## Version: 0.2.1
+## Version: 0.2.2
 ## SavedVariablesPerCharacter: RaidReviewForeverDB
 
 Review.lua

@@ -106,15 +106,12 @@ local function example()
             demo:boss(at-0.6,"boss1","bossSuccess",71)
             a.events[#a.events].sample="唤雷"
             demo:death(at)
-            a.deaths[1].casts[1].sample="疾行"
-            a.deaths[1].casts[2].sample="护盾"
             if i==3 then
                 demo:revive(99)
                 rhythm=rhythm+4
                 sequence(100,139)
                 cast(143,3)
                 demo:death(145)
-                a.deaths[2].casts[1].sample="疾行"
             end
         end
         demo:finish(1,0,duration)
@@ -317,7 +314,8 @@ function ns.newView(state)
     end
     local function showDeath(i)
         v.death,v.expanded,v.comparing=i,true,false
-        if v.playback then v.player:seek(v:current().deaths[i].at) end
+        local d=v:current().deaths[i]
+        if v.playback then v.player:seek(d.at,d.event or d) end
         v:render()
     end
     for i=1,8 do
@@ -409,15 +407,14 @@ function ns.newView(state)
         if not self.playback then togglePlayback() end
         local death=a.deaths[self.death]
         local at=death and death.at or a.seconds
-        if a.truncated and at>a.events[448].at and at<a.events[449].at then at=a.seconds end
         self.player:seek(math.max(0,at-10))
         self.player:start()
     end
     v.focus=button(frame,"回看关键段",492,281,128,function() v:focusMoment() end)
-    function v.player:onDeath(at)
+    function v.player:onDeath(event)
         if role()~="member" then return end
         for i,d in ipairs(v:current().deaths) do
-            if d.at==at then
+            if d.event==event or d==event.summary then
                 v.death,v.expanded,v.comparing=i,true,false
                 v:render()
                 return
@@ -584,9 +581,9 @@ function ns.newView(state)
     for i=1,4 do
         local row=button(report,"",0,29+(i-1)*32,616,function(b)
             if b.position then navigate(v.archive,b.position)
-            elseif b.at then
+            elseif b.event then
                 if not v.playback then togglePlayback() end
-                v.player:seek(b.at)
+                v.player:seek(b.event.at,b.event)
             end
         end,"flat",31)
         row.name=text(row,0,0,225,31,light)
@@ -620,7 +617,7 @@ function ns.newView(state)
                     end
                     local row=byId[id]
                     row.amount=row.amount+1
-                    row.at=event.at
+                    row.event=event
                     maximum=maximum+1
                 end
             end
@@ -641,10 +638,10 @@ function ns.newView(state)
             local row=rows[(self.page-1)*4+i]
             b:SetShown(row~=nil)
             if row then
-                b.position,b.at=row.position,a.seconds and row.at
+                b.position,b.event=row.position,a.seconds and row.event
                 b.name:SetText(short(row.name,13))
                 b.value:SetText(row.value or tostring(row.amount))
-                b.detail:SetText(row.detail or clock(row.at))
+                b.detail:SetText(row.detail or clock(row.event.at))
                 b.detail:SetTextColor(unpack(row.color or muted))
                 b.fill:SetShown(row.amount>0)
                 if row.amount>0 then
@@ -773,23 +770,16 @@ function ns.newView(state)
             self.details:SetText("没有本人的可用死亡时间窗。\n请在原生统计中核对伤害、治疗、打断或驱散。未观察到不等于零。")
         else
             local rows = {("第 %d / %d 次倒下  ·  前 5 秒可见事件"):format(self.death,#a.deaths)}
-            local near={}
-            for _,ev in ipairs(a.events or {}) do
-                if ev.unit and ev.at<=d.at and ev.at>=d.at-5 then
-                    near[#near+1]={before=d.at-ev.at,label=v.player.resolve(ev)}
-                end
-            end
-            for _,c in ipairs(d.casts or {}) do
-                near[#near+1]={before=c.before,label=c.sample and "模拟 · "..c.sample or "本人  "..ns.spellName(c.id)}
-            end
-            table.sort(near,function(x,y) return x.before>y.before end)
-            if not d.casts then
+            if not d.window then
                 rows[2]="保留的摘要不含施法明细。"
-            elseif #near==0 then
+            elseif #d.window==0 then
                 rows[2]="没有可读记录，不能判断是否使用了技能。"
             else
-                for i=math.max(1,#near-2),#near do
-                    rows[#rows+1]=("倒下前 %.1f 秒    %s"):format(near[i].before,short(near[i].label,21))
+                for _,ev in ipairs(d.window) do
+                    local label=ev.sample and ev.kind=="cast" and "模拟 · "..ev.sample or self.player.resolve(ev)
+                    local offset=d.at-ev.at
+                    local when=offset<0.05 and "同一时刻" or ("倒下前 %.1f 秒"):format(offset)
+                    rows[#rows+1]=when.."    "..short(label,21)
                 end
             end
             self.details:SetText(table.concat(rows,"\n"))
