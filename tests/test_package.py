@@ -18,7 +18,7 @@ class PackageTest(unittest.TestCase):
         self.addon = self.root / NAME
         self.addon.mkdir()
         self.version = "1.2.3"
-        (self.addon / TOC).write_text("## Version: 1.2.3\nCore.lua\n")
+        (self.addon / TOC).write_text("## Interface: 16001\n## Version: 1.2.3\nCore.lua\n")
         (self.addon / "Core.lua").write_text("local example = true\n")
         (self.root / "outside.log").write_text("synthetic data")
         self.record = self.root / "release.json"
@@ -30,7 +30,7 @@ class PackageTest(unittest.TestCase):
             self.assertEqual(archive.namelist(), [NAME + "/Core.lua", NAME + "/" + TOC])
         digest = hashlib.sha256(first).hexdigest()
         self.record.write_text(json.dumps(dict(region="CN", version=self.version,
-                                              build="1.60.1.12345", client_verified=True, sha256=digest)))
+                                              track="forever-live", interface=16001, build="1.60.1.12345", client_verified=True, sha256=digest)))
         self.assertEqual(validated(self.root, self.version), (first, digest))
         (self.addon / "Core.lua").write_text("local example = false\n")
         with self.assertRaisesRegex(ValueError, "differs"):
@@ -42,6 +42,17 @@ class PackageTest(unittest.TestCase):
         self.record.write_text(json.dumps(dict(region="CN", version=self.version, client_verified=False)))
         with self.assertRaisesRegex(ValueError, "validation"):
             validated(self.root, self.version)
+
+    def test_reject_different_client_or_track(self):
+        digest = hashlib.sha256(build(self.root, self.version)).hexdigest()
+        record = dict(region="CN", track="forever-live", build="1.60.1.12345", interface=16001,
+                      version=self.version, client_verified=True, sha256=digest)
+        for changed in ({"track": "ptr"}, {"track": "classic"}, {"region": "US"},
+                        {"build": "1.15.7.12345"}, {"interface": 16002},
+                        {"build": "1.60.2.12345", "interface": 16002}):
+            with self.subTest(changed=changed), self.assertRaises(ValueError):
+                self.record.write_text(json.dumps({**record, **changed}))
+                validated(self.root, self.version)
 
     def test_reject_wrong_or_unsafe_version(self):
         for version in ("2.0.0", "v1.2.3", "../test", "1.2.3\n"):

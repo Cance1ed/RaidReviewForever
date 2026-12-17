@@ -64,7 +64,15 @@ def validated(root, version):
     record = json.loads((root / "release.json").read_text(encoding="utf-8"))
     require(record["version"] == version and record["region"] == "CN"
             and record["client_verified"] is True, "missing CN live-client validation")
-    require(re.fullmatch(r"1\.\d+\.\d+\.\d+", record["build"]), "missing client build")
+    require(record.get("track") == "forever-live", "expected the CN Forever live client")
+    build_id = re.fullmatch(r"1\.([0-9]{1,2})\.([0-9]{1,2})\.[1-9][0-9]*", record.get("build", ""))
+    require(build_id, "missing client build")
+    interface = 10000 + int(build_id[1]) * 100 + int(build_id[2])
+    require(record.get("interface") == interface, "client build and interface disagree")
+    with ZipFile(io.BytesIO(data)) as archive:
+        lines = archive.read(NAME + "/" + TOC).decode("utf-8-sig").splitlines()
+    headers = [line.strip() for line in lines if line.strip().lower().startswith("## interface:")]
+    require(headers == [f"## Interface: {interface}"], "TOC differs from verified client")
     require(record["sha256"] == digest, "package differs from tested bytes")
     return data, digest
 

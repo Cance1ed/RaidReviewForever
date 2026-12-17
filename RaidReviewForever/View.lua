@@ -92,12 +92,15 @@ function ns.newView(state)
     stripe:SetPoint("TOPLEFT")
     stripe:SetSize(566,3)
     stripe:SetColorTexture(unpack(mint))
-    text(frame,18,14,236,30,mint,"GameFontNormalLarge"):SetText("团本复盘")
+    text(frame,18,14,138,30,mint,"GameFontNormalLarge"):SetText("团本复盘")
     local function viewRole(role)
         if v.busy then return end
         v.customRole, v.role = true, role
         v:reset()
     end
+    v.check = button(frame,"本机检查",160,14,100,function()
+        if v.checking then v:render() else v:showChecks() end
+    end)
     v.member = button(frame,"我的回顾",277,14,98,function() viewRole("member") end)
     v.lead = button(frame,"指挥手记",380,14,98,function() viewRole("lead") end)
     button(frame,"关闭",483,14,65,function() frame:Hide() end)
@@ -258,7 +261,21 @@ function ns.newView(state)
         self:render()
     end
 
+    function v:showChecks()
+        if self.busy then return end
+        self.expanded, self.comparing = false, false
+        self:render()
+        self.checking = true
+        self.check:select(true)
+        self.check.caption:SetText("收起检查")
+        self.details:SetText(ns.diagnostics())
+        self.status:SetText("检查结果不会保存或发送。倒下与施法仅检查首领战中的本人事件。")
+    end
+
     function v:render()
+        self.checking = false
+        self.check:select(false)
+        self.check.caption:SetText("本机检查")
         self.untilTime, self.replaceUntil = nil, nil
         self.clear.caption:SetText("清空本角色")
         local list = self.archive and state.saved or state.history
