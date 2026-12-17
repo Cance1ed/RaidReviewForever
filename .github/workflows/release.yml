@@ -1,0 +1,125 @@
+name: Release preflight
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: "完整的 main 提交号（40 位）"
+        type: string
+        required: true
+      version:
+        description: "正式版本 X.Y.Z。留空只做开发期预检"
+        type: string
+        required: false
+      publish:
+        description: "发布已实机验证的版本。默认关闭"
+        type: boolean
+        default: false
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: raid-review-release
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Require the expected repository, main and exact commit
+        env:
+          COMMIT: ${{ inputs.commit }}
+          VERSION: ${{ inputs.version }}
+          PUBLISH: ${{ inputs.publish }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == Cance1ed/RaidReviewForever ]]
+          [[ "$GITHUB_REF" == refs/heads/main && "$GITHUB_SHA" == "$COMMIT" ]]
+          [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]]
+          if [[ -z "$VERSION" ]]; then
+            [[ "$PUBLISH" == false ]]
+            echo "Development preflight only. No package, tag or release." >> "$GITHUB_STEP_SUMMARY"
+          else
+            [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          fi
+
+  tests:
+    needs: gate
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
+  package:
+    needs: tests
+    if: inputs.version != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      sha256: ${{ steps.build.outputs.sha256 }}
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify live-client record and package contents
+        id: build
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          digest=$(python3 -B tools/package.py "$VERSION")
+          [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
+          echo "sha256=$digest" >> "$GITHUB_OUTPUT"
+          echo "$digest  dist/RaidReviewForever-$VERSION.zip" | sha256sum --check
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
+        with:
+          name: checked-package-${{ github.run_attempt }}
+          path: dist/RaidReviewForever-${{ inputs.version }}.zip
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: package
+    if: inputs.publish && github.repository == 'Cance1ed/RaidReviewForever' && github.ref == 'refs/heads/main' && github.sha == inputs.commit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.package.outputs.artifact }}
+          merge-multiple: true
+          path: checked
+      - name: Recheck bytes, main and tag target before publishing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ inputs.version }}
+          DIGEST: ${{ needs.package.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$DIGEST" =~ ^[0-9a-f]{64}$ ]]
+          cd checked
+          zip="RaidReviewForever-$VERSION.zip"
+          tag="v$VERSION"
+          test -f "$zip" && test ! -L "$zip"
+          printf '%s  %s\n' "$DIGEST" "$zip" > SHA256SUMS
+          sha256sum --check SHA256SUMS
+          test "$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+          # Atomic creation stops on any pre-existing tag. Never rewrite it.
+          gh api --method POST "repos/$GH_REPO/git/refs" -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA" > /dev/null
+          test "$(gh api "repos/$GH_REPO/git/ref/tags/$tag" --jq .object.sha)" = "$GITHUB_SHA"
+          gh release create "$tag" --verify-tag --draft --title "RaidReviewForever $VERSION" \
+            --notes "国服无限 · 提交 $GITHUB_SHA · 安装包 SHA-256 见 SHA256SUMS" "$zip" SHA256SUMS
+          gh release download "$tag" --pattern "$zip" --pattern SHA256SUMS --dir downloaded
+          cmp SHA256SUMS downloaded/SHA256SUMS
+          (cd downloaded && sha256sum --check SHA256SUMS)
+          test "$(gh api "repos/$GH_REPO/git/ref/tags/$tag" --jq .object.sha)" = "$GITHUB_SHA"
+          gh release edit "$tag" --draft=false
