@@ -35,14 +35,14 @@ jobs:
           PUBLISH: ${{ inputs.publish }}
         run: |
           set -euo pipefail
-          [[ "$GITHUB_REPOSITORY" == Cance1ed/RaidReviewForever ]]
-          [[ "$GITHUB_REF" == refs/heads/main && "$GITHUB_SHA" == "$COMMIT" ]]
-          [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$GITHUB_REPOSITORY" == Cance1ed/RaidReviewForever ]] || exit 1
+          [[ "$GITHUB_REF" == refs/heads/main && "$GITHUB_SHA" == "$COMMIT" ]] || exit 1
+          [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || exit 1
           if [[ -z "$VERSION" ]]; then
-            [[ "$PUBLISH" == false ]]
+            [[ "$PUBLISH" == false ]] || exit 1
             echo "Development preflight only. No package, tag or release." >> "$GITHUB_STEP_SUMMARY"
           else
-            [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
           fi
 
   tests:
@@ -72,7 +72,7 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           digest=$(python3 -B tools/package.py "$VERSION")
-          [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$digest" =~ ^[0-9a-f]{64}$ ]] || exit 1
           echo "sha256=$digest" >> "$GITHUB_OUTPUT"
           echo "$digest  dist/RaidReviewForever-$VERSION.zip" | sha256sum --check
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -105,11 +105,12 @@ jobs:
           DIGEST: ${{ needs.package.outputs.sha256 }}
         run: |
           set -euo pipefail
-          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$DIGEST" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$DIGEST" =~ ^[0-9a-f]{64}$ ]] || exit 1
           cd checked
           zip="RaidReviewForever-$VERSION.zip"
           tag="v$VERSION"
-          test -f "$zip" && test ! -L "$zip"
+          test -f "$zip"
+          test ! -L "$zip"
           printf '%s  %s\n' "$DIGEST" "$zip" > SHA256SUMS
           sha256sum --check SHA256SUMS
           test "$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
