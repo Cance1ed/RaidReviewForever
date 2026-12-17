@@ -84,23 +84,40 @@ local function resume()
     end
 end
 
+-- A loading screen can close an attempt before its END arrives. Reuse only
+-- the fragment associated with this re-entry, never an unrelated pending row.
+local function closeFragment(id, name, difficulty)
+    local prior = joinedLate.prior
+    if prior and (not id or not prior.id or prior.id == id)
+        and (not difficulty or not prior.difficulty or prior.difficulty == difficulty) then
+        pending = prior
+    else
+        local a = state:manual(stamp())
+        local label = ns.Review.clean(name)
+        a.name = label ~= "" and label or joinedLate.name
+        a.result, a.id, a.difficulty = "gap", id, difficulty
+        pending = a
+    end
+    joinedLate = nil
+end
+
 local function interrupt()
     local a = state.active
-    if a then pending = state:finish(a.id, nil, GetTime(), true) end
+    if a then
+        pending = state:finish(a.id, nil, GetTime(), true)
+    elseif joinedLate then
+        closeFragment()
+    end
 end
 
 local function toggle(command)
     if not view then return end
-    if locked() then
-        if view.bar:IsShown() then view.bar:Hide() end
-        return
-    end
+    if locked() then return end
     local running = encounter()
     if running then return end
     if state.active or joinedLate then
         if command == "end" then
             interrupt()
-            joinedLate = false
         else
             return
         end
@@ -160,15 +177,15 @@ events:SetScript("OnEvent",function(_, event, ...)
         local id, name, difficulty = ...
         id, difficulty = public(id, "number"), public(difficulty, "number")
         observe(event, id and difficulty)
+        if joinedLate and joinedLate.exited then interrupt() end
         if not id then
-            if not state.active then
-                joinedLate = true
-                view:combat("")
-            end
+            if state.active then interrupt() end
+            joinedLate = joinedLate or {name="首领未确认"}
+            view:combat("")
             return
         end
         if state:start(id, public(name, "string"), difficulty, GetTime(), stamp()) then
-            pending, joinedLate = nil, false
+            pending, joinedLate = nil, nil
             view:combat(state.active[view.role])
         end
     elseif event == "ENCOUNTER_END" then
@@ -180,17 +197,10 @@ events:SetScript("OnEvent",function(_, event, ...)
             local mismatch = difficulty and state.active.difficulty and difficulty ~= state.active.difficulty
             pending = state:finish(state.active.id, code, GetTime(), not id or mismatch)
         elseif joinedLate then
-            -- Re-entry can deliver END for the pull already closed at the loading screen.
-            if not (pending and pending.result == "gap" and (not id or pending.id == id)) then
-                local a = state:manual(stamp())
-                a.name, a.result, a.id = public(name, "string") and ns.Review.clean(name) or "途中加入", "gap", id
-                a.difficulty = difficulty
-                pending = a
-            end
+            closeFragment(id, public(name, "string"), difficulty)
         else
             return
         end
-        joinedLate = false
         resume()
     elseif event == "PLAYER_DEAD" then
         if state.active then observe(event, true) end
@@ -203,11 +213,11 @@ events:SetScript("OnEvent",function(_, event, ...)
     elseif event == "PLAYER_REGEN_ENABLED" then
         fighting = false
         if state.active or joinedLate then
-            local expected = state.active
+            if joinedLate then joinedLate.exited = true end
+            local expected = state.active or joinedLate
             C_Timer.After(3, function()
-                if state.active == expected and not locked() and encounter() == false then
+                if (state.active or joinedLate) == expected and not locked() and encounter() == false then
                     interrupt()
-                    joinedLate = false
                     resume()
                 end
             end)
@@ -219,7 +229,12 @@ events:SetScript("OnEvent",function(_, event, ...)
         view:combat("")
     elseif event == "PLAYER_ENTERING_WORLD" then
         fighting = query(InCombatLockdown) == true
-        joinedLate = not state.active and encounter() == true
+        if not state.active and encounter() == true then
+            local prior = pending and pending.result == "gap" and pending or nil
+            joinedLate = joinedLate or {name="途中加入", prior=prior}
+        elseif joinedLate then
+            closeFragment()
+        end
         if fighting or joinedLate then view:combat("") else resume() end
     elseif event == "GROUP_ROSTER_UPDATE" then
         chooseRole()
