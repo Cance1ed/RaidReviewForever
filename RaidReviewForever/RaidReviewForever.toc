@@ -2,7 +2,7 @@
 ## Title: RaidReviewForever - 团本复盘
 ## Notes: 本机手记、首领尝试与个人回顾。输入 /rrf 打开。
 ## Author: Cance1ed
-## Version: 0.1.0
+## Version: 0.2.0
 ## SavedVariablesPerCharacter: RaidReviewForeverDB
 
 Review.lua
