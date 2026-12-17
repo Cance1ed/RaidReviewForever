@@ -1,7 +1,7 @@
 -- No combat log subscription, player roster, outgoing messages or external log access.
 local addon, ns = ...
 local events = CreateFrame("Frame")
-local state, view, pending, fighting, joinedLate
+local state, view, pending, fighting, joinedLate, closing
 local function readable(value)
     if issecretvalue and issecretvalue(value) then return false end
     if canaccessvalue and not canaccessvalue(value) then return false end
@@ -78,9 +78,13 @@ end
 
 local function resume()
     if not state.active and not joinedLate and not locked() then
+        local request = closing and closing.request
+        closing = nil
+        if request then view.returnOpen = true end
         view:rest(pending)
         pending = nil
         chooseRole()
+        if request == "check" then view:showChecks() end
     end
 end
 
@@ -110,6 +114,26 @@ local function interrupt()
     end
 end
 
+-- Personal combat can end while the raid is still fighting. Start the grace
+-- period only after the boss is known to have stopped. No polling while dead.
+local function awaitEnd(request)
+    if closing then
+        closing.request = request or closing.request
+        return
+    end
+    local check = {attempt=state.active or joinedLate, request=request}
+    closing = check
+    C_Timer.After(3, function()
+        if closing ~= check then return end
+        if (state.active or joinedLate) == check.attempt and not locked() and encounter() == false then
+            interrupt()
+            resume()
+        else
+            closing = nil
+        end
+    end)
+end
+
 local function toggle(command)
     if not view then return end
     if locked() then return end
@@ -117,8 +141,10 @@ local function toggle(command)
     if running then return end
     if state.active or joinedLate then
         if command == "end" then
+            closing = nil
             interrupt()
         else
+            if running == false then awaitEnd(command == "check" and "check" or "open") end
             return
         end
     end
@@ -179,13 +205,14 @@ events:SetScript("OnEvent",function(_, event, ...)
         observe(event, id and difficulty)
         if joinedLate and joinedLate.exited then interrupt() end
         if not id then
+            closing = nil
             if state.active then interrupt() end
             joinedLate = joinedLate or {name="首领未确认"}
             view:combat("")
             return
         end
         if state:start(id, public(name, "string"), difficulty, GetTime(), stamp()) then
-            pending, joinedLate = nil, nil
+            pending, joinedLate, closing = nil, nil, nil
             view:combat(state.active[view.role])
         end
     elseif event == "ENCOUNTER_END" then
@@ -208,26 +235,22 @@ events:SetScript("OnEvent",function(_, event, ...)
     elseif event == "PLAYER_ALIVE" or event == "PLAYER_UNGHOST" then
         if query(UnitIsDeadOrGhost, "player") == false then state:revive() end
     elseif event == "PLAYER_REGEN_DISABLED" then
-        fighting = true
+        fighting, closing = true, nil
         view:combat(state.active and state.active[view.role] or "")
     elseif event == "PLAYER_REGEN_ENABLED" then
         fighting = false
         if state.active or joinedLate then
             if joinedLate then joinedLate.exited = true end
-            local expected = state.active or joinedLate
-            C_Timer.After(3, function()
-                if (state.active or joinedLate) == expected and not locked() and encounter() == false then
-                    interrupt()
-                    resume()
-                end
-            end)
+            if encounter() == false then awaitEnd() end
         else
             resume()
         end
     elseif event == "PLAYER_LEAVING_WORLD" then
+        closing = nil
         interrupt()
         view:combat("")
     elseif event == "PLAYER_ENTERING_WORLD" then
+        closing = nil
         fighting = query(InCombatLockdown) == true
         if not state.active and encounter() == true then
             local prior = pending and pending.result == "gap" and pending or nil

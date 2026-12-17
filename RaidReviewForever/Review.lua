@@ -148,7 +148,7 @@ function R:finish(id, code, now, interrupted)
     local a = self.active
     if not a or id ~= a.id then return end
     a.seconds, a.start = math.max(0, now-a.start), nil
-    if interrupted then a.result = "gap"
+    if interrupted then a.result, a.seconds = "gap", nil
     elseif code == 1 then a.result = "kill"
     elseif code == 0 then a.result = "failed"
     else a.result = "unknown" end
