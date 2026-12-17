@@ -86,11 +86,13 @@ local function example()
             demo:cast(t,id)
             a.events[#a.events].sample=spells[id]
         end
+        local rhythm=0
         local function sequence(first,last)
             local t=first
             while t<last do
-                cast(t,({1,1,2,1,5})[1+#a.events%5])
-                t=t+({2.3,1.5,2.8,1.7,1.4,3,5,2.3,1.6,4})[1+(#a.events+i)%10]
+                cast(t,({1,1,2,1,5})[1+rhythm%5])
+                rhythm=rhythm+1
+                t=t+({2.3,1.5,2.8,1.7,1.4,3,5,2.3,1.6,4})[1+(rhythm+i)%10]
             end
         end
         if i==1 then sequence(1,90)
@@ -98,12 +100,17 @@ local function example()
             local at=i==2 and 61 or 82
             sequence(1,at-6)
             cast(at-4.6,3)
+            demo:boss(at-3.1,"boss1","bossStart",71)
+            a.events[#a.events].sample="唤雷"
             cast(at-1.2,4)
+            demo:boss(at-0.6,"boss1","bossSuccess",71)
+            a.events[#a.events].sample="唤雷"
             demo:death(at)
             a.deaths[1].casts[1].sample="疾行"
             a.deaths[1].casts[2].sample="护盾"
             if i==3 then
                 demo:revive(99)
+                rhythm=rhythm+4
                 sequence(100,139)
                 cast(143,3)
                 demo:death(145)
@@ -385,9 +392,28 @@ function ns.newView(state)
         viewRole("member")
         showDeath(1)
     end,nil,34)
-    v.player=ns.newPlayback(frame,{box=box,text=text,button=button,clock=clock,short=short,result=result,
-        light=light,muted=muted,gold=gold,side=side,edge=edge,large=large,coral=coral,green=green},
-        togglePlayback,cursor)
+    local ui={box=box,text=text,button=button,clock=clock,short=short,result=result,
+        light=light,muted=muted,gold=gold,side=side,edge=edge,large=large,coral=coral,green=green}
+    v.player=ns.newPlayback(frame,ui,togglePlayback,cursor)
+    v.live=ns.newLive(ui,v.player.resolve)
+    function v:toggleLive()
+        if self.live.clip then self.live.clip=nil;self.live.last=false
+        else self.live.enabled=not self.live.enabled end
+        self.live:bind(state.active)
+        self.liveButton.caption:SetText(self.live.enabled and "战中窗 开" or "战中窗 关")
+    end
+    v.liveButton=button(frame,"战中窗 开",126,60,88,function() v:toggleLive() end,"quiet")
+    function v:focusMoment()
+        local a=self:current()
+        if not a or not a.events or not a.seconds or a.seconds<=0 then return end
+        if not self.playback then togglePlayback() end
+        local death=a.deaths[self.death]
+        local at=death and death.at or a.seconds
+        if a.truncated and at>a.events[448].at and at<a.events[449].at then at=a.seconds end
+        self.player:seek(math.max(0,at-10))
+        self.player:start()
+    end
+    v.focus=button(frame,"回看关键段",492,281,128,function() v:focusMoment() end)
     function v.player:onDeath(at)
         if role()~="member" then return end
         for i,d in ipairs(v:current().deaths) do
@@ -414,7 +440,9 @@ function ns.newView(state)
     box(bar,0,0,508,44,ink)
     box(bar,0,0,4,44,gold,"ARTWORK")
     v.label=text(bar,16,0,480,44,light)
-    bar:SetScript("OnClick",function() if not v.busy then v:open() end end)
+    bar:SetScript("OnClick",function()
+        if not v.busy then v:open();v:focusMoment() end
+    end)
 
     function v:current() return list()[self.index] end
 
@@ -643,6 +671,7 @@ function ns.newView(state)
         self.lead:select(lead)
         self.session:select(not self.demo and not self.archive)
         self.archiveTab:select(self.archive==true)
+        self.liveButton:SetShown(not self.demo)
         self.demoButton:select(self.demo~=nil)
         self.demoButton.caption:SetText(self.demo and "退出演示" or "看演示")
         renderRows()
@@ -650,8 +679,9 @@ function ns.newView(state)
         self.clear:SetShown(not self.demo)
         self.keep:SetShown(not self.demo and a~=nil)
         self.evidence:SetShown(battle)
+        self.focus:SetShown(battle and a.events~=nil and a.seconds~=nil and a.seconds>0)
         self.evidence:select(self.expanded)
-        self.evidence.caption:SetText(self.expanded and "收起依据" or lead and "查看结果" or "查看依据")
+        self.evidence.caption:SetText(self.expanded and "收起依据" or lead and "首领事件" or "查看依据")
         self.compare:SetShown(previous~=nil)
         self.compare:select(self.comparing)
         self.compare.caption:SetText(self.comparing and "关闭对照" or "对照上把")
@@ -695,7 +725,7 @@ function ns.newView(state)
         elseif d then
             if a.seconds and d.at<=a.seconds then
                 local hint=not d.casts and "摘要不含施法。" or
-                    (#d.casts==0 and "此前 5 秒未读到施法。" or "此前 5 秒可核对 "..#d.casts.." 次施法。")
+                    (#d.casts==0 and "本人前 5 秒未读到施法。" or "本人前 5 秒可核对 "..#d.casts.." 次施法。")
                 self.fact:SetText(("我在 %s 倒下，距本把结束 %s。%s"):format(clock(d.at),clock(a.seconds-d.at),hint))
             else
                 self.fact:SetText("我在 "..clock(d.at).." 倒下。本把结束时间无法核对。")
@@ -733,24 +763,37 @@ function ns.newView(state)
                 self.details:SetText("暂无可核对的本人倒下记录。")
             end
         elseif lead then
-            self.details:SetText("结算    "..result[a.result].."     时长    "..clock(a.seconds)..
-                "\n本机未采集队友伤害、治疗或位置，无法由此推断灭团原因。")
+            local boss={}
+            for _,ev in ipairs(a.events or {}) do
+                if ev.unit then boss[#boss+1]=clock(ev.at).."    "..self.player.resolve(ev) end
+            end
+            self.details:SetText(#boss>0 and table.concat(boss,"\n",math.max(1,#boss-2)) or "没有可用的首领施法记录。")
+            self.status:SetText("最近 3 条首领事件。核对人员倒下时间，请在游戏原生统计中选本场「死亡」。")
         elseif not d then
             self.details:SetText("没有本人的可用死亡时间窗。\n请在原生统计中核对伤害、治疗、打断或驱散。未观察到不等于零。")
         else
-            local rows = {("第 %d / %d 次倒下 · 倒下前 5 秒内的成功施法"):format(self.death,#a.deaths)}
+            local rows = {("第 %d / %d 次倒下  ·  前 5 秒可见事件"):format(self.death,#a.deaths)}
+            local near={}
+            for _,ev in ipairs(a.events or {}) do
+                if ev.unit and ev.at<=d.at and ev.at>=d.at-5 then
+                    near[#near+1]={before=d.at-ev.at,label=v.player.resolve(ev)}
+                end
+            end
+            for _,c in ipairs(d.casts or {}) do
+                near[#near+1]={before=c.before,label=c.sample and "模拟 · "..c.sample or "本人  "..ns.spellName(c.id)}
+            end
+            table.sort(near,function(x,y) return x.before>y.before end)
             if not d.casts then
-                rows[2] = "保留的摘要不含施法明细。"
-            elseif #d.casts == 0 then
-                rows[2] = "没有可读记录，不能判断是否使用了技能。"
+                rows[2]="保留的摘要不含施法明细。"
+            elseif #near==0 then
+                rows[2]="没有可读记录，不能判断是否使用了技能。"
             else
-                for i=math.max(1,#d.casts-2),#d.casts do
-                    local c = d.casts[i]
-                    rows[#rows+1] = ("倒下前 %.1f 秒    %s"):format(c.before,(c.sample and '模拟 · '..c.sample or short(ns.spellName(c.id),20)))
+                for i=math.max(1,#near-2),#near do
+                    rows[#rows+1]=("倒下前 %.1f 秒    %s"):format(near[i].before,short(near[i].label,21))
                 end
             end
             self.details:SetText(table.concat(rows,"\n"))
-            self.status:SetText("施法成功不代表命中或有效覆盖。死因请核对系统回顾。")
+            self.status:SetText("仅列最近 3 条。时间相邻无法确定死因，可到原生统计选择本场「死亡」核对。")
         end
     end
 
@@ -765,6 +808,7 @@ function ns.newView(state)
     end
 
     function v:combat()
+        self.live:bind(state.active)
         self.busy = true
         self.returnOpen = self.returnOpen or frame:IsShown()
         frame:Hide()
@@ -772,13 +816,14 @@ function ns.newView(state)
     end
 
     function v:rest(a)
+        self.live:bind(nil)
         self.busy = false
         bar:Hide()
         if self.returnOpen then
             self.returnOpen = false
             self:open()
         elseif a then
-            self.label:SetText(short(a.name,16).."  ·  "..result[a.result].."    点击查看本机记录")
+            self.label:SetText(short(a.name,16).."  ·  "..result[a.result]..(a.seconds and "    点击回放关键段" or "    点击查看中断记录"))
             bar:EnableMouse(true)
             bar:Show()
             C_Timer.After(12,function()

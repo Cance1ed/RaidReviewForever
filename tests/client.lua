@@ -19,7 +19,8 @@ local function client(db, limited)
         return true
     end
     function methods:RegisterUnitEvent(k,unit)
-        assert(unit=="player")
+        assert(unit=="player" or unit:match("^boss[1-5]$"))
+        self.unit=unit
         return self:RegisterEvent(k)
     end
     function methods:EnableMouse(status) self.mouse=status end
@@ -724,4 +725,85 @@ do
     assert(not v.note and not v.add and not v.task and not v.wipe)
 end
 print("Automatic skill totals, jump to last cast and pull navigation passed")
+-- Public boss events and the short, click-through combat replay.
+do
+    local c=client()
+    local v=c.ui
+    c:pull(40)
+    local a=c.model.active
+    assert(v.live and v.live.frame:IsShown() and v.live.frame.mouse==false)
+    local function boss(token,kind,id)
+        for _,f in ipairs(c.objects) do
+            if f.unit==token and f.events[kind] then
+                f:OnEvent(kind,token,c.secret,id,c.secret)
+                return
+            end
+        end
+        error("missing boss registration")
+    end
+    local function command(s) SlashCmdList.RAIDREVIEWFOREVER(s) end
+    c:tick(1)
+    boss("boss1","UNIT_SPELLCAST_START",c.secret)
+    assert(#a.events==0)
+    c:tick(4)
+    boss("boss1","UNIT_SPELLCAST_START",123)
+    c:tick(6)
+    boss("boss1","UNIT_SPELLCAST_INTERRUPTED",123)
+    c:tick(9)
+    boss("boss2","UNIT_SPELLCAST_SUCCEEDED",222)
+    c:tick(11)
+    c:send("UNIT_SPELLCAST_SUCCEEDED","player",c.secret,1)
+    c:tick(13)
+    c:send("PLAYER_DEAD")
+    assert(v.live.clip and #a.events==5 and a.events[3].unit=="boss2")
+    assert(#a.deaths[1].casts==1 and #a.recentEvents==5)
+    c:tick(14)
+    v.live.frame:OnUpdate(1)
+    assert(v.live.clock:GetText():find("00:05"))
+    command("live")
+    assert(not v.live.clip and v.live.frame:IsShown())
+    command("live")
+    assert(not v.live.frame:IsShown() and not v.live.frame.OnUpdate)
+    command("live")
+    command("replay")
+    assert(v.live.clip)
+    c:tick(20)
+    v.live.frame:OnUpdate(6)
+    assert(not v.live.clip)
+    c:finish(40,0)
+    assert(not v.live.frame:IsShown() and not v.live.frame.OnUpdate)
+    c:leave()
+    v.bar:click()
+    assert(v.playback and v.player.time==3 and v.player.playing)
+    assert(v.player.rows[2].name:GetText():find("首领1") and v.metrics[1].value:GetText()=="1")
+    assert(v.player.rows[3].name:GetText():find("中断"))
+    v.player.frame:OnUpdate(10.1)
+    assert(v.expanded and v.details:GetText():find("技能 #222"))
+    v.keep:click()
+    assert(not c.model.saved[1].events and not c.model.saved[1].recentEvents)
+    v.archiveTab:click()
+    assert(not v.focus:IsShown())
+    local second=client()
+    second:pull(5)
+    assert(not second.ui.live.clip)
+    second:send("PLAYER_LEAVING_WORLD")
+    assert(not second.ui.live.frame:IsShown())
+end
+do
+    local c=client()
+    c:pull(90)
+    for i=1,600 do
+        c:tick(i)
+        c:send("UNIT_SPELLCAST_SUCCEEDED","player",nil,1)
+    end
+    c:tick(601)
+    c:finish(90,0)
+    c:leave()
+    c.ui.bar:click()
+    local p=c.ui.player
+    assert(p.events[450].kind=="gap" and p.events[451].at==537)
+    assert(p.time==591 and p.events[p.index].at==591)
+    assert(p.foot:GetText():find("缺口"))
+end
+print("Public boss event filtering, live replay and ten-second review passed")
 return client

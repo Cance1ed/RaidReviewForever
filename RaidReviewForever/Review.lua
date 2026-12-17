@@ -100,20 +100,39 @@ function R:start(id, name, difficulty, now, stamp)
         self:finish(self.active.id, nil, now, true)
     end
     local a = {id=id, name=R.clean(name), difficulty=difficulty, start=now,
-        stamp=stamp, deaths={}, events={}}
+        stamp=stamp, deaths={}, events={}, recentEvents={}}
     if a.name == "" then a.name = "首领 #" .. id end
     self.active, self.recent, self.dead = a, {}, false
     return true
 end
 
--- Session-only replay. Keep the first 512 events and flag any omitted tail.
-local function record(a, now, kind, id)
-    local events = a.events
+-- The live tail shares event objects with the replay but keeps moving after its cap.
+local function record(a, now, kind, id, unit)
+    local events, recent = a.events, a.recentEvents
+    local event = {at=now-a.start, kind=kind, id=id, unit=unit}
+    local pos = #recent+1
+    while pos > 1 and recent[pos-1].at > event.at do pos = pos-1 end
+    table.insert(recent, pos, event)
+    if #recent > 64 then table.remove(recent, 1) end
     if #events >= 512 then
         a.truncated = true
         return
     end
-    events[#events+1] = {at=now-a.start, kind=kind, id=id}
+    events[#events+1] = event
+end
+
+local bossKinds = {bossStart=true, bossSuccess=true, bossStop=true}
+function R:boss(now, unit, kind, id)
+    local a = self.active
+    if not a or not number(now) or now < a.start or not number(id) or id <= 0 or id % 1 ~= 0
+        or type(unit) ~= "string" or not unit:match("^boss[1-5]$") or not bossKinds[kind] then return end
+    local at = now-a.start
+    for i=#a.recentEvents,1,-1 do
+        local e = a.recentEvents[i]
+        if e.at < at then break end
+        if e.at == at and e.unit == unit and e.kind == kind and e.id == id then return end
+    end
+    record(a, now, kind, id, unit)
 end
 
 function R:cast(now, id)
@@ -160,6 +179,11 @@ function R:finish(id, code, now, interrupted)
     elseif code == 1 then a.result = "kill"
     elseif code == 0 then a.result = "failed"
     else a.result = "unknown" end
+    if a.truncated then
+        -- Reserve the last 64 slots for the finish, even on long attempts.
+        for i,event in ipairs(a.recentEvents) do a.events[448+i]=event end
+    end
+    a.recentEvents = nil
     self.active, self.recent, self.dead = nil, nil, nil
     return prepend(self.history, a)
 end
