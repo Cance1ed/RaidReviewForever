@@ -1,10 +1,11 @@
 ## Interface: 16001
 ## Title: RaidReviewForever - 团本复盘
-## Notes: 本机手记、首领尝试与个人回顾。输入 /rrf 打开。
+## Notes: 团本战斗筛选、施法统计与个人事件回放。输入 /rrf 打开。
 ## Author: Cance1ed
-## Version: 0.1.0
+## Version: 0.2.0
 ## SavedVariablesPerCharacter: RaidReviewForeverDB
 
 Review.lua
+Playback.lua
 View.lua
 Main.lua
